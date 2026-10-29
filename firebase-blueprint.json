@@ -1,0 +1,118 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Registered customer or administrator account in Promptron",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "role": { "type": "string", "enum": ["customer", "admin"] },
+        "fullName": { "type": "string" },
+        "username": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "mobile": { "type": "string" },
+        "bio": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "authProvider": { "type": "string", "enum": ["google", "local"] },
+        "tokens": { "type": "number" },
+        "activePackageTitleFa": { "type": "string" },
+        "activePackageTitleEn": { "type": "string" },
+        "remainingDays": { "type": "number" },
+        "totalValidityDays": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "banned"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "role", "fullName", "username", "email", "tokens", "status", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support ticket and conversation messages",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "userFullName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userMobile": { "type": "string" },
+        "title": { "type": "string" },
+        "department": { "type": "string", "enum": ["billing", "technical", "prompt_consulting", "management"] },
+        "priority": { "type": "string", "enum": ["normal", "important", "urgent"] },
+        "status": { "type": "string", "enum": ["open", "admin_replied", "in_progress", "closed"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "messages": { "type": "array" }
+      },
+      "required": ["id", "userId", "title", "department", "priority", "status", "createdAt"]
+    },
+    "PaymentOrder": {
+      "title": "PaymentOrder",
+      "description": "Token package purchase order and receipt verification record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "userFullName": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "packageId": { "type": "string" },
+        "tokens": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "amountToman": { "type": "number" },
+        "trackingCode": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "packageId", "tokens", "amountToman", "status", "createdAt"]
+    },
+    "BlogArticle": {
+      "title": "BlogArticle",
+      "description": "SEO-optimized CMS blog article and comments",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "slug": { "type": "string" },
+        "titleFa": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "excerptFa": { "type": "string" },
+        "contentHtmlFa": { "type": "string" },
+        "categoryFa": { "type": "string" },
+        "authorName": { "type": "string" },
+        "publishedAt": { "type": "string" },
+        "metaDescription": { "type": "string" }
+      },
+      "required": ["id", "slug", "titleFa", "contentHtmlFa", "publishedAt"]
+    },
+    "GuestQuota": {
+      "title": "GuestQuota",
+      "description": "Persistent one-time 10-token allowance tracked per IP and cookie fingerprint",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "tokens": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["key", "tokens", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles, token balances, and role assignments"
+    },
+    "/tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Customer support tickets synced in real time with Admin"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PaymentOrder" },
+      "description": "Customer payment receipt orders"
+    },
+    "/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/BlogArticle" },
+      "description": "Public blog articles managed by Admin"
+    },
+    "/guestQuotas/{guestKey}": {
+      "schema": { "$ref": "#/entities/GuestQuota" },
+      "description": "Guest token quota tracking records"
+    }
+  }
+}

@@ -1,0 +1,114 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
+          (request.auth.token.email in ['amissenmo@gmail.com', 'nextron.team@gmail.com'] &&
+           request.auth.token.email_verified == true)
+        );
+    }
+
+    function isValidUser(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+             data.role in ['customer', 'admin'] &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+             data.username is string && data.username.size() >= 2 && data.username.size() <= 60 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.tokens is number && data.tokens >= 0 &&
+             data.status in ['active', 'banned'];
+    }
+
+    function isValidTicket(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 80 &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 300 &&
+             data.department in ['billing', 'technical', 'prompt_consulting', 'management'] &&
+             data.priority in ['normal', 'important', 'urgent'] &&
+             data.status in ['open', 'admin_replied', 'in_progress', 'closed'];
+    }
+
+    function isValidOrder(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 80 &&
+             data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.packageId is string && data.packageId.size() > 0 && data.packageId.size() <= 80 &&
+             data.tokens is number && data.tokens > 0 &&
+             data.amountToman is number && data.amountToman >= 0 &&
+             data.status in ['pending', 'approved', 'rejected'];
+    }
+
+    function isValidArticle(data) {
+      return data.id is string && data.id.size() > 0 && data.id.size() <= 100 &&
+             data.slug is string && data.slug.size() > 0 && data.slug.size() <= 200 &&
+             data.titleFa is string && data.titleFa.size() > 0 && data.titleFa.size() <= 300 &&
+             data.contentHtmlFa is string && data.contentHtmlFa.size() > 0 && data.contentHtmlFa.size() <= 100000;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAuthenticated() &&
+                    isValidUser(request.resource.data) &&
+                    (
+                      (isOwner(userId) && request.resource.data.role == 'customer' && request.resource.data.tokens <= 10) ||
+                      isAdmin()
+                    );
+      allow update: if isAuthenticated() &&
+                    isValidUser(request.resource.data) &&
+                    (
+                      isAdmin() ||
+                      (isOwner(userId) &&
+                       request.resource.data.role == resource.data.role &&
+                       request.resource.data.status == resource.data.status &&
+                       request.resource.data.tokens <= resource.data.tokens)
+                    );
+      allow delete: if isAdmin();
+    }
+
+    match /tickets/{ticketId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() &&
+                    isValidTicket(request.resource.data) &&
+                    (request.resource.data.userId == request.auth.uid || isAdmin());
+      allow update: if isAdmin() ||
+                    (isAuthenticated() &&
+                     resource.data.userId == request.auth.uid &&
+                     isValidTicket(request.resource.data) &&
+                     request.resource.data.userId == resource.data.userId);
+      allow delete: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+      allow create: if isAuthenticated() &&
+                    isValidOrder(request.resource.data) &&
+                    request.resource.data.userId == request.auth.uid &&
+                    request.resource.data.status == 'pending';
+      allow update, delete: if isAdmin();
+    }
+
+    match /articles/{articleId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /guestQuotas/{guestKey} {
+      allow read, write: if isAdmin();
+    }
+  }
+}

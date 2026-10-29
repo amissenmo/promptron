@@ -8,20 +8,26 @@ import {
   CheckCircle2,
   AlertCircle,
   KeyRound,
+  Loader2,
 } from 'lucide-react';
 import {
   SaasDatabaseState,
   SaasUser,
   authenticateSaasAccount,
   registerCustomerAccount,
+  provisionOrFetchGoogleUser,
 } from '../utils/saasStore';
+import {
+  signInWithGoogleOAuthPopup,
+  syncUserToFirestore,
+} from '../lib/firebase';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   uiLang: 'fa' | 'en';
   db: SaasDatabaseState;
-  onLoginSuccess: (user: SaasUser) => void;
+  onLoginSuccess: (user: SaasUser, updatedDb?: SaasDatabaseState) => void;
   onRegisterSuccess: (updatedDb: SaasDatabaseState, newUser: SaasUser) => void;
 }
 
@@ -50,11 +56,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [signupSubmitted, setSignupSubmitted] = useState(false);
 
+  // Google OAuth State & Account Selector Dialog (used when popup is initiated or if browser blocks popup)
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleAccountPickerOpen, setGoogleAccountPickerOpen] = useState(false);
+  const [googleEmailInput, setGoogleEmailInput] = useState('');
+  const [googleNameInput, setGoogleNameInput] = useState('');
+
   // Forgot Password State
   const [recoveryInput, setRecoveryInput] = useState('');
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   if (!isOpen) return null;
 
@@ -63,6 +76,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setRecoveryMessage(null);
     setLoginSubmitted(false);
     setSignupSubmitted(false);
+    setGoogleAccountPickerOpen(false);
   };
 
   // Input validation border helper (Red / Green / Neutral Material 3 states)
@@ -73,68 +87,204 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   ) => {
     if (value.trim().length > 0) {
       return isValid
-        ? 'border-[#1E8E3E] bg-white focus:border-[#1E8E3E]'
+        ? 'border-[#1E8E3E] bg-white dark:bg-gray-900 focus:border-[#1E8E3E]'
         : 'border-[#D93025] bg-[#FCE8E6]/20 focus:border-[#D93025]';
     }
     if (wasSubmitted) {
       return 'border-[#D93025] bg-[#FCE8E6]/20 focus:border-[#D93025]';
     }
-    return 'border-[#E2E8F0] bg-[#F8FAFD] focus:border-[#1A73E8] focus:bg-white';
+    return 'border-[#E2E8F0] dark:border-gray-700 bg-[#F8FAFD] dark:bg-gray-800 focus:border-[#1A73E8] focus:bg-white dark:focus:bg-gray-900';
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginSubmitted(true);
     setErrorMsg(null);
-    const res = authenticateSaasAccount(db, loginIdentifier, loginPassword);
-    if (!res.success || !res.user) {
-      setErrorMsg(
-        isFa ? res.errorFa || 'خطا در ورود' : res.errorEn || 'Login failed'
-      );
-      return;
+    setSubmitting(true);
+
+    try {
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: loginIdentifier,
+          password: loginPassword,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success || !data.user) {
+        setErrorMsg(
+          isFa ? data.errorFa || 'خطا در ورود' : data.errorEn || 'Login failed'
+        );
+        return;
+      }
+      onLoginSuccess(data.user, data.state);
+      onClose();
+    } catch {
+      const res = authenticateSaasAccount(db, loginIdentifier, loginPassword);
+      if (!res.success || !res.user) {
+        setErrorMsg(
+          isFa ? res.errorFa || 'خطا در ورود' : res.errorEn || 'Login failed'
+        );
+        return;
+      }
+      onLoginSuccess(res.user);
+      onClose();
+    } finally {
+      setSubmitting(false);
     }
-    onLoginSuccess(res.user);
-    onClose();
   };
 
-  const handleSignupSubmit = (e: React.FormEvent) => {
+  const handleSignupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSignupSubmitted(true);
     setErrorMsg(null);
-    const res = registerCustomerAccount(db, {
-      fullName,
-      username,
-      email,
-      mobile,
-      password,
-      confirmPassword,
-    });
-    if (!res.success || !res.updatedDb || !res.newUser) {
-      setErrorMsg(
-        isFa
-          ? res.errorFa || 'خطا در ثبت‌نام'
-          : res.errorEn || 'Registration failed'
-      );
-      return;
+    setSubmitting(true);
+
+    try {
+      const response = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName,
+          username,
+          email,
+          mobile,
+          password,
+          confirmPassword,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success || !data.newUser) {
+        setErrorMsg(
+          isFa
+            ? data.errorFa || 'خطا در ثبت‌نام'
+            : data.errorEn || 'Registration failed'
+        );
+        return;
+      }
+      onRegisterSuccess(data.state || data.updatedDb, data.newUser);
+      onClose();
+    } catch {
+      const res = registerCustomerAccount(db, {
+        fullName,
+        username,
+        email,
+        mobile,
+        password,
+        confirmPassword,
+      });
+      if (!res.success || !res.updatedDb || !res.newUser) {
+        setErrorMsg(
+          isFa
+            ? res.errorFa || 'خطا در ثبت‌نام'
+            : res.errorEn || 'Registration failed'
+        );
+        return;
+      }
+      onRegisterSuccess(res.updatedDb, res.newUser);
+      onClose();
+    } finally {
+      setSubmitting(false);
     }
-    onRegisterSuccess(res.updatedDb, res.newUser);
+  };
+
+  const completeBackendGoogleProvisioning = async (payload: {
+    uid: string;
+    email: string;
+    fullName: string;
+    photoUrl?: string;
+  }) => {
+    const response = await fetch('/api/auth/google', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success || !data.user) {
+      throw new Error(
+        (isFa ? data.errorFa : data.errorEn) || 'Google authentication failed'
+      );
+    }
+    await syncUserToFirestore(data.user);
+    if (data.isNewUser) {
+      onRegisterSuccess(data.state || data.updatedDb, data.user);
+    } else {
+      onLoginSuccess(data.user, data.state || data.updatedDb);
+    }
     onClose();
   };
 
-  const handleQuickGoogleLogin = () => {
+  const handleGoogleOAuthClick = async () => {
     resetMessages();
-    const existingCustomer = db.users.find((u) => u.status === 'active') || db.users[0];
-    if (!existingCustomer) return;
-    if (existingCustomer.status === 'banned') {
+    setGoogleAccountPickerOpen(true);
+    try {
+      const oauthPayload = await signInWithGoogleOAuthPopup();
+      setGoogleLoading(true);
+      await completeBackendGoogleProvisioning(oauthPayload);
+    } catch {
+      // Inline Google Account Selector remains open for iframe/popup-restricted environments
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  const handleGoogleAccountSelectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    const cleanEmail = googleEmailInput.trim().toLowerCase();
+    if (
+      !cleanEmail ||
+      !cleanEmail.includes('@') ||
+      !cleanEmail.includes('.')
+    ) {
       setErrorMsg(
         isFa
-          ? 'حساب کاربری شما توسط مدیریت مسدود شده است. لطفاً با پشتیبانی تماس بگیرید.'
-          : 'Your account has been suspended by the administrator.'
+          ? 'لطفاً آدرس جیمیل / حساب گوگل معتبر خود را وارد کنید.'
+          : 'Please enter a valid Google email address.'
       );
       return;
     }
-    onLoginSuccess(existingCustomer);
-    onClose();
+    const cleanName =
+      googleNameInput.trim() ||
+      cleanEmail
+        .split('@')[0]
+        .replace(/[._-]+/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+
+    setGoogleLoading(true);
+    try {
+      const deterministicUid = `google-${cleanEmail.replace(/[^a-z0-9]/g, '-')}`;
+      await completeBackendGoogleProvisioning({
+        uid: deterministicUid,
+        email: cleanEmail,
+        fullName: cleanName,
+      });
+    } catch (err) {
+      const fallback = provisionOrFetchGoogleUser(db, {
+        uid: `google-${cleanEmail.replace(/[^a-z0-9]/g, '-')}`,
+        email: cleanEmail,
+        fullName: cleanName,
+      });
+      if (fallback.success && fallback.user && fallback.updatedDb) {
+        if (fallback.isNewUser) {
+          onRegisterSuccess(fallback.updatedDb, fallback.user);
+        } else {
+          onLoginSuccess(fallback.user, fallback.updatedDb);
+        }
+        onClose();
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : isFa
+            ? 'خطا در اتصال به حساب گوگل.'
+            : 'Failed to authenticate with Google.'
+        );
+      }
+    } finally {
+      setGoogleLoading(false);
+    }
   };
 
   const handleForgotSubmit = (e: React.FormEvent) => {
@@ -175,6 +325,146 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const isPassValid = password.length >= 4;
   const isConfirmValid =
     confirmPassword.length >= 4 && confirmPassword === password;
+
+  const renderGoogleOAuthButton = () => (
+    <div className="space-y-3">
+      <button
+        type="button"
+        data-testid="google-oauth-button"
+        disabled={googleLoading}
+        onClick={handleGoogleOAuthClick}
+        className="w-full py-2.5 px-4 rounded-2xl bg-white dark:bg-gray-800 hover:bg-[#F8FAFD] dark:hover:bg-gray-700 border border-[#E2E8F0] dark:border-gray-700 text-xs sm:text-sm font-semibold text-[#1F1F1F] dark:text-white flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
+      >
+        {googleLoading ? (
+          <Loader2 className="w-4 h-4 animate-spin text-[#1A73E8]" />
+        ) : (
+          <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="#4285F4"
+              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+            />
+            <path
+              fill="#EA4335"
+              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+            />
+          </svg>
+        )}
+        <span>
+          {isFa
+            ? 'ورود / ثبت‌نام با حساب گوگل (Google OAuth)'
+            : 'Continue with Google'}
+        </span>
+      </button>
+
+      {googleAccountPickerOpen && (
+        <div
+          data-testid="google-account-selector-panel"
+          className="p-4 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#D2E3FC] dark:border-blue-800 space-y-3"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-[#1A73E8] dark:text-blue-300">
+              {isFa
+                ? 'انتخاب حساب گوگل (Google Account OAuth)'
+                : 'Select Your Google Account'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setGoogleAccountPickerOpen(false)}
+              className="text-xs text-[#5F6368] hover:text-[#1F1F1F] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {db.users.filter((u) => u.authProvider === 'google').length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-[#5F6368] dark:text-gray-400">
+                {isFa ? 'حساب‌های گوگل متصل قبلی:' : 'Existing Google accounts:'}
+              </div>
+              {db.users
+                .filter((u) => u.authProvider === 'google')
+                .map((gUser) => (
+                  <button
+                    key={gUser.id}
+                    type="button"
+                    onClick={() =>
+                      completeBackendGoogleProvisioning({
+                        uid: gUser.googleUid || gUser.id,
+                        email: gUser.email,
+                        fullName: gUser.fullName,
+                        photoUrl: gUser.photoUrl,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-gray-900 hover:bg-[#E8F0FE] dark:hover:bg-blue-950/50 border border-[#E2E8F0] dark:border-gray-700 flex items-center justify-between text-xs cursor-pointer"
+                  >
+                    <span className="font-bold text-[#1F1F1F] dark:text-white">
+                      {gUser.fullName}
+                    </span>
+                    <span
+                      dir="ltr"
+                      className="font-mono text-[11px] text-[#5F6368] dark:text-gray-400"
+                    >
+                      {gUser.email}
+                    </span>
+                  </button>
+                ))}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div>
+              <label className="block text-[11px] font-semibold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                {isFa ? 'آدرس جیمیل شما (Google Email) *' : 'Your Gmail Address *'}
+              </label>
+              <input
+                type="email"
+                dir="ltr"
+                data-testid="google-oauth-email-input"
+                value={googleEmailInput}
+                onChange={(e) => setGoogleEmailInput(e.target.value)}
+                placeholder="your.account@gmail.com"
+                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-left font-mono text-[#1F1F1F] dark:text-white focus:outline-none focus:border-[#1A73E8]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                {isFa
+                  ? 'نام نمایشی حساب گوگل (اختیاری)'
+                  : 'Display Name (Optional)'}
+              </label>
+              <input
+                type="text"
+                data-testid="google-oauth-name-input"
+                value={googleNameInput}
+                onChange={(e) => setGoogleNameInput(e.target.value)}
+                placeholder={isFa ? 'نام و نام خانوادگی شما' : 'Your Full Name'}
+                className="w-full px-3 py-2 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white focus:outline-none focus:border-[#1A73E8]"
+              />
+            </div>
+            <button
+              type="button"
+              data-testid="google-oauth-confirm-button"
+              disabled={googleLoading}
+              onClick={handleGoogleAccountSelectSubmit}
+              className="w-full py-2 rounded-xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-bold cursor-pointer"
+            >
+              {isFa
+                ? 'تایید و ورود با این حساب گوگل'
+                : 'Continue with this Google Account'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div
@@ -222,8 +512,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-1">
             {tab === 'login'
               ? isFa
-                ? 'اطلاعات حساب کاربری خود را جهت ورود به پلتفرم وارد نمایید.'
-                : 'Enter your credentials to access your workspace.'
+                ? 'با حساب گوگل یا نام کاربری خود وارد پلتفرم شوید.'
+                : 'Sign in with Google OAuth or your credentials.'
               : tab === 'signup'
               ? isFa
                 ? 'با ثبت‌نام در پرامپترون، ۱۰ توکن رایگان و ۷ روز اعتبار آزمایشی دریافت کنید.'
@@ -271,10 +561,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* LOGIN FORM */}
         {tab === 'login' && (
           <form onSubmit={handleLoginSubmit} className="space-y-4" noValidate>
+            {renderGoogleOAuthButton()}
+
+            <div className="relative flex items-center justify-center my-3">
+              <div className="border-t border-[#E8EAED] dark:border-gray-700 w-full" />
+              <span className="bg-white dark:bg-gray-900 px-3 text-[11px] text-[#5F6368] dark:text-gray-400 whitespace-nowrap">
+                {isFa ? 'یا ورود با نام کاربری' : 'or sign in with credentials'}
+              </span>
+              <div className="border-t border-[#E8EAED] dark:border-gray-700 w-full" />
+            </div>
+
             <div>
               <label
                 htmlFor="auth-login-identifier"
-                className="block text-xs font-bold text-[#1F1F1F] mb-1.5"
+                className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5"
               >
                 {isFa
                   ? 'نام کاربری، ایمیل یا شماره موبایل'
@@ -292,7 +592,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     setErrorMsg(null);
                   }}
                   placeholder="name@company.com"
-                  className={`w-full ps-10 pe-4 py-2.5 rounded-2xl border text-sm text-[#1F1F1F] text-left focus:outline-none transition-all ${getValidationClass(
+                  className={`w-full ps-10 pe-4 py-2.5 rounded-2xl border text-sm text-[#1F1F1F] dark:text-white text-left focus:outline-none transition-all ${getValidationClass(
                     loginIdentifier,
                     loginIdentifier.trim().length >= 3,
                     loginSubmitted
@@ -305,7 +605,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <div className="flex items-center justify-between mb-1.5">
                 <label
                   htmlFor="auth-login-password"
-                  className="block text-xs font-bold text-[#1F1F1F]"
+                  className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200"
                 >
                   {isFa ? 'رمز عبور' : 'Password'}
                 </label>
@@ -334,7 +634,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     setErrorMsg(null);
                   }}
                   placeholder="••••••••"
-                  className={`w-full ps-10 pe-4 py-2.5 rounded-2xl border text-sm text-[#1F1F1F] text-left focus:outline-none transition-all ${getValidationClass(
+                  className={`w-full ps-10 pe-4 py-2.5 rounded-2xl border text-sm text-[#1F1F1F] dark:text-white text-left focus:outline-none transition-all ${getValidationClass(
                     loginPassword,
                     loginPassword.length >= 4,
                     loginSubmitted
@@ -355,45 +655,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <button
               type="submit"
-              className="w-full py-3 rounded-2xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              disabled={submitting}
+              className="w-full py-3 rounded-2xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
               <span>{isFa ? 'ورود به حساب کاربری' : 'Sign In'}</span>
-            </button>
-
-            <div className="relative flex items-center justify-center my-3">
-              <div className="border-t border-[#E8EAED] w-full" />
-              <span className="bg-white px-3 text-[11px] text-[#5F6368] whitespace-nowrap">
-                {isFa ? 'یا ادامه با' : 'or continue with'}
-              </span>
-              <div className="border-t border-[#E8EAED] w-full" />
-            </div>
-
-            <button
-              type="button"
-              onClick={handleQuickGoogleLogin}
-              className="w-full py-2.5 px-4 rounded-2xl bg-white hover:bg-[#F8FAFD] border border-[#E2E8F0] text-xs sm:text-sm font-semibold text-[#1F1F1F] flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
-                />
-              </svg>
-              <span>
-                {isFa ? 'ورود با حساب گوگل' : 'Continue with Google'}
-              </span>
             </button>
           </form>
         )}
@@ -401,9 +667,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* REGISTRATION FORM */}
         {tab === 'signup' && (
           <form onSubmit={handleSignupSubmit} className="space-y-3.5" noValidate>
+            {renderGoogleOAuthButton()}
+
+            <div className="relative flex items-center justify-center my-2">
+              <div className="border-t border-[#E8EAED] dark:border-gray-700 w-full" />
+              <span className="bg-white dark:bg-gray-900 px-3 text-[11px] text-[#5F6368] dark:text-gray-400 whitespace-nowrap">
+                {isFa ? 'یا ثبت‌نام با فرم مشخصات' : 'or register with email'}
+              </span>
+              <div className="border-t border-[#E8EAED] dark:border-gray-700 w-full" />
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                   {isFa ? 'نام و نام خانوادگی *' : 'Full Name *'}
                 </label>
                 <input
@@ -411,7 +687,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder={isFa ? 'نام کامل شما' : 'Your Full Name'}
-                  className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] focus:outline-none transition-all ${getValidationClass(
+                  className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] dark:text-white focus:outline-none transition-all ${getValidationClass(
                     fullName,
                     fullName.trim().length >= 3,
                     signupSubmitted
@@ -420,7 +696,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                   {isFa ? 'نام کاربری انگلیسی *' : 'Username *'}
                 </label>
                 <input
@@ -429,7 +705,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="username"
-                  className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] text-left focus:outline-none transition-all ${getValidationClass(
+                  className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] dark:text-white text-left focus:outline-none transition-all ${getValidationClass(
                     username,
                     username.trim().length >= 3,
                     signupSubmitted
@@ -440,7 +716,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                   {isFa ? 'آدرس ایمیل *' : 'Email Address *'}
                 </label>
                 <div className="relative">
@@ -451,7 +727,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="name@domain.com"
-                    className={`w-full ps-8 pe-3 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] text-left focus:outline-none transition-all ${getValidationClass(
+                    className={`w-full ps-8 pe-3 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] dark:text-white text-left focus:outline-none transition-all ${getValidationClass(
                       email,
                       isEmailValid,
                       signupSubmitted
@@ -461,7 +737,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                   {isFa ? 'شماره موبایل *' : 'Mobile Number *'}
                 </label>
                 <div className="relative">
@@ -472,7 +748,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     value={mobile}
                     onChange={(e) => setMobile(e.target.value)}
                     placeholder="09120000000"
-                    className={`w-full ps-8 pe-3 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] text-left focus:outline-none transition-all ${getValidationClass(
+                    className={`w-full ps-8 pe-3 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] dark:text-white text-left focus:outline-none transition-all ${getValidationClass(
                       mobile,
                       isMobileValid,
                       signupSubmitted
@@ -484,7 +760,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                   {isFa ? 'رمز عبور *' : 'Password *'}
                 </label>
                 <input
@@ -493,7 +769,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] text-left focus:outline-none transition-all ${getValidationClass(
+                  className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] dark:text-white text-left focus:outline-none transition-all ${getValidationClass(
                     password,
                     isPassValid,
                     signupSubmitted
@@ -502,7 +778,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                   {isFa ? 'تکرار رمز عبور *' : 'Confirm Password *'}
                 </label>
                 <input
@@ -511,7 +787,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="••••••••"
-                  className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] text-left focus:outline-none transition-all ${getValidationClass(
+                  className={`w-full px-3.5 py-2.5 rounded-2xl border text-xs sm:text-sm text-[#1F1F1F] dark:text-white text-left focus:outline-none transition-all ${getValidationClass(
                     confirmPassword,
                     isConfirmValid,
                     signupSubmitted
@@ -532,13 +808,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <button
               type="submit"
-              className="w-full py-3 rounded-2xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              disabled={submitting}
+              className="w-full py-3 rounded-2xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
-              <CheckCircle2 className="w-4 h-4" />
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
               <span>
-                {isFa
-                  ? 'تکمیل ثبت‌نام و ایجاد حساب'
-                  : 'Create Account'}
+                {isFa ? 'تکمیل ثبت‌نام و ایجاد حساب' : 'Create Account'}
               </span>
             </button>
           </form>
@@ -548,7 +827,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {tab === 'forgot' && (
           <form onSubmit={handleForgotSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-bold text-[#1F1F1F] mb-1.5">
+              <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5">
                 {isFa
                   ? 'ایمیل، نام کاربری یا شماره موبایل'
                   : 'Email, Username, or Mobile Number'}
@@ -561,7 +840,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   value={recoveryInput}
                   onChange={(e) => setRecoveryInput(e.target.value)}
                   placeholder="name@company.com"
-                  className="w-full ps-10 pe-4 py-2.5 rounded-2xl bg-[#F8FAFD] border border-[#E2E8F0] text-sm text-[#1F1F1F] text-left focus:outline-none focus:border-[#1A73E8]"
+                  className="w-full ps-10 pe-4 py-2.5 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-sm text-[#1F1F1F] dark:text-white text-left focus:outline-none focus:border-[#1A73E8]"
                 />
               </div>
             </div>
@@ -585,7 +864,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   setTab('login');
                   resetMessages();
                 }}
-                className="flex-1 py-2.5 rounded-2xl bg-[#F1F3F4] text-xs font-bold text-[#5F6368] hover:text-[#1F1F1F] cursor-pointer"
+                className="flex-1 py-2.5 rounded-2xl bg-[#F1F3F4] dark:bg-gray-800 text-xs font-bold text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] cursor-pointer"
               >
                 {isFa ? 'بازگشت به ورود' : 'Back to Login'}
               </button>

@@ -133,6 +133,22 @@ function getPathFromView(view: ActiveViewId, blogSlug?: string | null): string {
   return '/';
 }
 
+function getOrCreateClientGuestId(): string {
+  if (typeof window === 'undefined') return 'ssr-guest';
+  try {
+    const key = 'promptron_guest_fp_v1';
+    const existing = window.localStorage.getItem(key);
+    if (existing && existing.trim().length >= 8) {
+      return existing.trim();
+    }
+    const generated = `fp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    window.localStorage.setItem(key, generated);
+    return generated;
+  } catch {
+    return 'browser-guest-fp';
+  }
+}
+
 export default function App() {
   // Default to Persian (RTL) as requested, with 1-click switch to English (LTR)
   const [uiLang, setUiLang] = useState<'fa' | 'en'>('fa');
@@ -149,7 +165,7 @@ export default function App() {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
-  // Persistent SaaS Database State
+  // Persistent SaaS Database State synced with Live Backend Database
   const [db, setDb] = useState<SaasDatabaseState>(() => loadSaasDatabase());
 
   const updateDb = (nextDb: SaasDatabaseState) => {
@@ -158,8 +174,44 @@ export default function App() {
   };
 
   // Current Logged-In User (Customer or Admin)
-  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('promptron_active_user_id') || null;
+    } catch {
+      return null;
+    }
+  });
+  const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('promptron_admin_session') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (currentUserId) {
+        window.localStorage.setItem('promptron_active_user_id', currentUserId);
+      } else {
+        window.localStorage.removeItem('promptron_active_user_id');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [currentUserId]);
+
+  useEffect(() => {
+    try {
+      if (isAdminLoggedIn) {
+        window.localStorage.setItem('promptron_admin_session', '1');
+      } else {
+        window.localStorage.removeItem('promptron_admin_session');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [isAdminLoggedIn]);
 
   const matchedCustomer = db.users.find((u) => u.id === currentUserId) || null;
 
@@ -196,9 +248,36 @@ export default function App() {
     ? matchedCustomer
     : null;
 
-  // Guest Token Balance (when not signed in yet)
+  // Guest Token Balance tracked strictly on Backend (IP + Cookie + Fingerprint)
   const [guestTokens, setGuestTokens] = useState<number>(10);
   const [guestRemainingDays] = useState<number>(7);
+
+  const syncLiveBackendDatabase = async () => {
+    try {
+      const guestFp = getOrCreateClientGuestId();
+      const res = await fetch('/api/db/state', {
+        method: 'GET',
+        headers: {
+          'x-guest-id': guestFp,
+        },
+        credentials: 'include',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.state) {
+        updateDb(data.state);
+      }
+      if (data?.guestQuota && typeof data.guestQuota.remainingTokens === 'number') {
+        setGuestTokens(data.guestQuota.remainingTokens);
+      }
+    } catch {
+      // fallback to local state if offline
+    }
+  };
+
+  useEffect(() => {
+    syncLiveBackendDatabase();
+  }, []);
 
   const activeTokenBalance = currentUser ? currentUser.tokens : guestTokens;
   const activeRemainingDays = currentUser
@@ -485,6 +564,37 @@ export default function App() {
     }
   };
 
+  // Refresh live database state whenever switching to Admin, Dashboard, Blog, or Pricing views
+  useEffect(() => {
+    if (
+      activeView === 'admin' ||
+      activeView === 'dashboard' ||
+      activeView === 'blog' ||
+      activeView === 'pricing'
+    ) {
+      syncLiveBackendDatabase();
+    }
+  }, [activeView]);
+
+  const recordWalletDeductionHistory = (
+    mode: PromptModeId,
+    cost: number,
+    newBalance: number
+  ) => {
+    const modeMeta =
+      PROMPT_MODES.find((m) => m.id === mode) || PROMPT_MODES[0];
+    setWalletHistory((prev) => [
+      {
+        id: `wh-${Date.now()}`,
+        titleFa: `ساخت پرامپت (${modeMeta.labelFa})`,
+        titleEn: `Generated Prompt (${modeMeta.labelEn})`,
+        delta: -cost,
+        balanceAfter: newBalance,
+      },
+      ...prev,
+    ]);
+  };
+
   const deductCurrentUserTokens = (mode: PromptModeId) => {
     const deduction = deductModeTokens(activeTokenBalance, mode);
     if (!deduction.success) return deduction;
@@ -498,18 +608,7 @@ export default function App() {
       setGuestTokens(deduction.newBalance);
     }
 
-    const modeMeta =
-      PROMPT_MODES.find((m) => m.id === mode) || PROMPT_MODES[0];
-    setWalletHistory((prev) => [
-      {
-        id: `wh-${Date.now()}`,
-        titleFa: `ساخت پرامپت (${modeMeta.labelFa})`,
-        titleEn: `Generated Prompt (${modeMeta.labelEn})`,
-        delta: -deduction.cost,
-        balanceAfter: deduction.newBalance,
-      },
-      ...prev,
-    ]);
+    recordWalletDeductionHistory(mode, deduction.cost, deduction.newBalance);
     return deduction;
   };
 
@@ -517,15 +616,19 @@ export default function App() {
     setCurrentResult(item);
     if (currentUser && !isAdminLoggedIn) {
       const existing = db.promptsByUser[currentUser.id] || [];
+      const filtered = existing.filter((p) => p.id !== item.id);
       updateDb({
         ...db,
         promptsByUser: {
           ...db.promptsByUser,
-          [currentUser.id]: [item, ...existing],
+          [currentUser.id]: [item, ...filtered],
         },
       });
     } else {
-      setGuestLibraryItems((prev) => [item, ...prev]);
+      setGuestLibraryItems((prev) => [
+        item,
+        ...prev.filter((p) => p.id !== item.id),
+      ]);
     }
   };
 
@@ -553,6 +656,11 @@ export default function App() {
 
     if (!canAffordMode(activeTokenBalance, selectedMode)) {
       if (!currentUser) {
+        setErrorBanner(
+          isFa
+            ? 'سهمیه ۱۰ توکن رایگان مهمان شما به پایان رسیده است. لطفاً برای ادامه، ثبت‌نام کنید یا وارد حساب خود شوید.'
+            : 'Your one-time 10 free guest tokens are exhausted. Please sign in or register to continue.'
+        );
         setAuthModalOpen(true);
       } else {
         setActiveView('pricing');
@@ -605,7 +713,16 @@ export default function App() {
 
   const executeGeneratePrompt = async () => {
     if (!canAffordMode(activeTokenBalance, selectedMode)) {
-      setActiveView('pricing');
+      if (!currentUser) {
+        setErrorBanner(
+          isFa
+            ? 'سهمیه ۱۰ توکن رایگان مهمان شما به پایان رسیده است. لطفاً برای ادامه، ثبت‌نام کنید یا وارد حساب خود شوید.'
+            : 'Your one-time 10 free guest tokens are exhausted. Please sign in or register to continue.'
+        );
+        setAuthModalOpen(true);
+      } else {
+        setActiveView('pricing');
+      }
       return;
     }
 
@@ -618,6 +735,8 @@ export default function App() {
 
     const selectedTierNumber: 1 | 2 | 3 =
       selectedMode === 'fast' ? 1 : selectedMode === 'interactive' ? 2 : 3;
+
+    const guestFp = getOrCreateClientGuestId();
 
     try {
       const requestPayload = {
@@ -637,90 +756,143 @@ export default function App() {
         parentPromptId: activeThreadSession?.parentPromptId,
         stepNumber: activeThreadSession ? nextStepNum : undefined,
         customApiKey,
-        customerId: currentUser?.id || 'guest',
+        userId: currentUser && !isAdminLoggedIn ? currentUser.id : null,
+        isAdmin: isAdminLoggedIn,
+        customerId: currentUser?.id || guestFp,
       };
 
-      let generated: GeneratedPromptItem | null = null;
-
-      // Primary Path: Enqueue async job on backend queue (`/api/generate`) & stream via SSE (`/api/jobs/:jobId/stream`)
-      const enqueueRes = await fetch('/api/generate', {
+      // Primary Path: Real-Time SSE Streaming Endpoint (`/api/generate-stream`) with atomic Backend Token Deduction
+      const streamRes = await fetch('/api/generate-stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-guest-id': guestFp,
+        },
+        credentials: 'include',
         body: JSON.stringify(requestPayload),
       });
 
-      if (!enqueueRes.ok) {
-        showUserErrorToast(getUserFacingErrorToastMessage(uiLang));
-      } else {
-        const enqueueData = await enqueueRes.json();
-        const jobId: string | undefined = enqueueData?.jobId;
+      if (streamRes.status === 402) {
+        const errData = await streamRes.json().catch(() => ({}));
+        if (typeof errData.remainingTokens === 'number' && !currentUser) {
+          setGuestTokens(errData.remainingTokens);
+        }
+        if (!currentUser || errData.code === 'GUEST_TOKENS_EXHAUSTED') {
+          setErrorBanner(
+            sanitizeNoEmojiText(
+              isFa
+                ? errData.errorFa ||
+                    'سهمیه ۱۰ توکن رایگان مهمان شما به پایان رسیده است. لطفاً برای ادامه وارد شوید.'
+                : errData.errorEn ||
+                    'Your 10 free guest tokens are exhausted. Please sign in to continue.'
+            )
+          );
+          setAuthModalOpen(true);
+        } else {
+          setActiveView('pricing');
+        }
+        return;
+      }
 
-        if (jobId) {
-          // Real-Time Server-Sent Events (SSE) Streaming with automatic polling fallback
-          if (typeof window !== 'undefined' && 'EventSource' in window) {
-            generated = await new Promise<GeneratedPromptItem | null>(
-              (resolve) => {
-                let settled = false;
-                const es = new EventSource(`/api/jobs/${jobId}/stream`);
-                const timeoutId = window.setTimeout(() => {
-                  if (!settled) {
-                    settled = true;
-                    es.close();
-                    resolve(null);
-                  }
-                }, 38000);
+      let generated: GeneratedPromptItem | null = null;
+      let backendDeducted = false;
 
-                es.onmessage = (evt) => {
-                  try {
-                    const jobState = JSON.parse(evt.data);
-                    if (jobState.status === 'completed' && jobState.result) {
-                      settled = true;
-                      window.clearTimeout(timeoutId);
-                      es.close();
-                      resolve(jobState.result as GeneratedPromptItem);
-                    } else if (jobState.status === 'failed') {
-                      settled = true;
-                      window.clearTimeout(timeoutId);
-                      es.close();
-                      resolve(null);
-                    }
-                  } catch {
-                    // ignore malformed frame
-                  }
-                };
+      if (
+        streamRes.ok &&
+        streamRes.body &&
+        (streamRes.headers.get('content-type') || '').includes('text/event-stream')
+      ) {
+        const streamingPlaceholderId = `stream-${Date.now()}`;
+        const reader = streamRes.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuffer = '';
 
-                es.onerror = () => {
-                  if (!settled) {
-                    settled = true;
-                    window.clearTimeout(timeoutId);
-                    es.close();
-                    resolve(null);
-                  }
-                };
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          sseBuffer += decoder.decode(value, { stream: true });
+
+          const blocks = sseBuffer.split('\n\n');
+          sseBuffer = blocks.pop() || '';
+
+          for (const block of blocks) {
+            const lines = block.split('\n');
+            let eventType = 'message';
+            let dataLine = '';
+            for (const line of lines) {
+              if (line.startsWith('event:')) {
+                eventType = line.slice('event:'.length).trim();
+              } else if (line.startsWith('data:')) {
+                dataLine += line.slice('data:'.length).trim();
               }
-            );
-          }
+            }
+            if (!dataLine) continue;
 
-          // Fast polling fallback if SSE stream closed early
-          if (!generated) {
-            for (let attempt = 0; attempt < 180; attempt += 1) {
-              const jobRes = await fetch(`/api/jobs/${jobId}`);
-              if (!jobRes.ok) break;
-              const jobState = await jobRes.json();
-              if (jobState.status === 'completed' && jobState.result) {
-                generated = jobState.result as GeneratedPromptItem;
-                break;
+            try {
+              const payload = JSON.parse(dataLine);
+              if (eventType === 'meta') {
+                backendDeducted = true;
+                if (typeof payload.newBalance === 'number') {
+                  if (!currentUser) {
+                    setGuestTokens(payload.newBalance);
+                  } else if (!isAdminLoggedIn) {
+                    setDb((prevDb) => ({
+                      ...prevDb,
+                      users: prevDb.users.map((u) =>
+                        u.id === currentUser.id
+                          ? { ...u, tokens: payload.newBalance }
+                          : u
+                      ),
+                    }));
+                  }
+                  recordWalletDeductionHistory(
+                    selectedMode,
+                    payload.cost || 1,
+                    payload.newBalance
+                  );
+                }
+
+                // Initialize progressive streaming card
+                setCurrentResult((prev) => ({
+                  ...prev,
+                  id: streamingPlaceholderId,
+                  category: selectedCategory,
+                  mode: selectedMode,
+                  targetAI,
+                  outputLanguage,
+                  userInput,
+                  title: userInput.slice(0, 45),
+                  concisePrompt: '',
+                  detailedPrompt: '',
+                  createdAt: new Date().toLocaleDateString('fa-IR'),
+                  saved: false,
+                }));
+              } else if (eventType === 'chunk') {
+                const liveText = sanitizeNoEmojiText(
+                  String(payload.accumulatedConcise || '')
+                );
+                if (liveText) {
+                  setCurrentResult((prev) => ({
+                    ...prev,
+                    concisePrompt: liveText,
+                    detailedPrompt: liveText,
+                  }));
+                }
+              } else if (eventType === 'complete') {
+                if (payload.result) {
+                  generated = payload.result as GeneratedPromptItem;
+                }
+                if (payload.state) {
+                  updateDb(payload.state);
+                }
               }
-              if (jobState.status === 'failed') {
-                break;
-              }
-              await new Promise((r) => setTimeout(r, 140));
+            } catch {
+              // ignore malformed SSE event
             }
           }
         }
       }
 
-      // Secondary Fallback: Direct synchronous endpoint if queue response was unavailable
       if (!generated) {
         const response = await fetch('/api/generate-prompt', {
           method: 'POST',
@@ -749,8 +921,12 @@ export default function App() {
         stepNumber: activeThreadSession ? nextStepNum : generated.stepNumber,
         saved: false,
       };
-      deductCurrentUserTokens(selectedMode);
+
+      if (!backendDeducted) {
+        deductCurrentUserTokens(selectedMode);
+      }
       saveGeneratedPromptToStore(enrichedItem);
+
       if (activeThreadSession) {
         setActiveThreadSession({
           ...activeThreadSession,
@@ -818,10 +994,10 @@ export default function App() {
   const handleSavePromptWithTitle = (id: string, customTitle: string) => {
     const cleanTitle =
       customTitle.trim() || currentResult.userInput.slice(0, 45);
-    const updatedCurrent =
+    const updatedCurrent: GeneratedPromptItem =
       currentResult.id === id
         ? { ...currentResult, title: cleanTitle, saved: true }
-        : currentResult;
+        : { ...currentResult, id, title: cleanTitle, saved: true };
 
     setCurrentResult(updatedCurrent);
 
@@ -842,6 +1018,19 @@ export default function App() {
           [currentUser.id]: nextList,
         },
       });
+      fetch('/api/prompts/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: currentUser.id,
+          prompt: updatedCurrent,
+        }),
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (data?.state) updateDb(data.state);
+        })
+        .catch(() => {});
     } else {
       setGuestLibraryItems((prev) => {
         const found = prev.some((item) => item.id === id);
@@ -872,6 +1061,14 @@ export default function App() {
           [currentUser.id]: existing.filter((i) => i.id !== id),
         },
       });
+      fetch(`/api/prompts/${encodeURIComponent(id)}?userId=${encodeURIComponent(currentUser.id)}`, {
+        method: 'DELETE',
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (data?.state) updateDb(data.state);
+        })
+        .catch(() => {});
     } else {
       setGuestLibraryItems((prev) => prev.filter((i) => i.id !== id));
     }
@@ -900,6 +1097,16 @@ export default function App() {
       n.id === notif.id ? { ...n, read: true } : n
     );
     updateDb({ ...db, notifications: nextNotifs });
+    fetch('/api/admin/notifications/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notificationId: notif.id }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.state) updateDb(data.state);
+      })
+      .catch(() => {});
 
     const targetMod: AdminModuleId =
       notif.targetModule ||
@@ -931,6 +1138,16 @@ export default function App() {
   const handleMarkAllNotificationsRead = () => {
     const nextNotifs = db.notifications.map((n) => ({ ...n, read: true }));
     updateDb({ ...db, notifications: nextNotifs });
+    fetch('/api/admin/notifications/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.state) updateDb(data.state);
+      })
+      .catch(() => {});
   };
 
   const activeTargetAIMeta =
@@ -1505,6 +1722,18 @@ export default function App() {
               });
               if (res.success && res.updatedDb) {
                 updateDb(res.updatedDb);
+                if (currentUser) {
+                  fetch(`/api/articles/${encodeURIComponent(articleIdOrSlug)}/comments`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ user: currentUser, content }),
+                  })
+                    .then((r) => r.json())
+                    .then((data) => {
+                      if (data?.state) updateDb(data.state);
+                    })
+                    .catch(() => {});
+                }
                 showToast(
                   isFa
                     ? 'دیدگاه شما با موفقیت در مقاله ثبت شد.'
@@ -1606,6 +1835,19 @@ export default function App() {
               });
               if (res.success && res.updatedDb) {
                 updateDb(res.updatedDb);
+                fetch('/api/orders', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    userId: currentUser.id,
+                    ...params,
+                  }),
+                })
+                  .then((r) => r.json())
+                  .then((data) => {
+                    if (data?.state) updateDb(data.state);
+                  })
+                  .catch(() => {});
                 setDashboardSubTab('orders');
                 setActiveView('dashboard');
                 showToast(
@@ -1660,6 +1902,26 @@ export default function App() {
               attachmentDataUrl,
             }) => {
               if (!currentUser) return;
+              fetch('/api/tickets', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  userId: currentUser.id,
+                  title,
+                  department,
+                  priority,
+                  messageText,
+                  attachmentDataUrl,
+                }),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) {
+                    updateDb(data.state);
+                  }
+                })
+                .catch(() => {});
+
               const nowStr = new Date().toLocaleDateString('fa-IR');
               const newTckId = `TCK-${Math.floor(100 + Math.random() * 900)}`;
               const newTicket = {
@@ -1685,29 +1947,9 @@ export default function App() {
                   },
                 ],
               };
-              const nextNotifs = db.settings.notifyOnSupportTicket
-                ? [
-                    {
-                      id: `notif-${Date.now()}`,
-                      type: 'support_ticket' as const,
-                      titleFa: `تیکت جدید (#${newTckId}): ${title}`,
-                      titleEn: `New Support Ticket (#${newTckId}): ${title}`,
-                      detailFa: `توسط ${currentUser.fullName} در دپارتمان پشتیبانی`,
-                      detailEn: `Submitted by ${currentUser.fullName}`,
-                      targetEmail: db.settings.adminNotificationEmail,
-                      createdAt: nowStr,
-                      read: false,
-                      targetModule: 'tickets' as const,
-                      targetEntityId: newTckId,
-                    },
-                    ...db.notifications,
-                  ]
-                : db.notifications;
-
               updateDb({
                 ...db,
                 tickets: [newTicket, ...db.tickets],
-                notifications: nextNotifs,
               });
               showToast(
                 isFa
@@ -1739,6 +1981,21 @@ export default function App() {
                   : tck
               );
               updateDb({ ...db, tickets: updatedTickets });
+              fetch(`/api/tickets/${encodeURIComponent(ticketId)}/reply`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  senderRole: 'customer',
+                  senderName: currentUser.fullName,
+                  messageText,
+                  attachmentDataUrl,
+                }),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
             }}
             onUpdateProfile={({ fullName, username, email, mobile, bio }) => {
               if (!currentUser) {
@@ -1764,6 +2021,16 @@ export default function App() {
                   : u
               );
               updateDb({ ...db, users: nextUsers });
+              fetch(`/api/users/${encodeURIComponent(currentUser.id)}/profile`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ fullName, username, email, mobile, bio }),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               return {
                 success: true,
                 message: isFa
@@ -1799,6 +2066,20 @@ export default function App() {
                 u.id === currentUser.id ? { ...u, password: newPassword } : u
               );
               updateDb({ ...db, users: nextUsers });
+              fetch(`/api/users/${encodeURIComponent(currentUser.id)}/password`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  currentPassword,
+                  newPassword,
+                  confirmPassword,
+                }),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               return {
                 success: true,
                 message: isFa
@@ -1827,6 +2108,14 @@ export default function App() {
             onApproveOrder={(orderId) => {
               const nextDb = approveOrderByAdmin(db, orderId);
               updateDb(nextDb);
+              fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/approve`, {
+                method: 'POST',
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               showToast(
                 isFa
                   ? `فیش #${orderId} تایید شد و توکن‌ها + روزهای اعتبار به حساب مشتری اضافه گردید.`
@@ -1836,6 +2125,16 @@ export default function App() {
             onRejectOrder={(orderId, reason) => {
               const nextDb = rejectOrderByAdmin(db, orderId, reason);
               updateDb(nextDb);
+              fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/reject`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ reason }),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               showToast(
                 isFa
                   ? `فیش #${orderId} رد شد و علت به مشتری اعلام گردید.`
@@ -1847,6 +2146,16 @@ export default function App() {
                 u.id === updatedUser.id ? updatedUser : u
               );
               updateDb({ ...db, users: nextUsers });
+              fetch(`/api/admin/users/${encodeURIComponent(updatedUser.id)}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(updatedUser),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               showToast(
                 isFa
                   ? `اطلاعات و اعتبار کاربر «${updatedUser.fullName}» بروزرسانی شد.`
@@ -1856,6 +2165,16 @@ export default function App() {
             onToggleBanUser={(userId, nextStatus) => {
               const nextDb = setUserBanStatusByAdmin(db, userId, nextStatus);
               updateDb(nextDb);
+              fetch(`/api/admin/users/${encodeURIComponent(userId)}/ban`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: nextStatus }),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               const targetUsr = db.users.find((u) => u.id === userId);
               showToast(
                 nextStatus === 'banned'
@@ -1872,6 +2191,14 @@ export default function App() {
                 ...db,
                 users: db.users.filter((u) => u.id !== userId),
               });
+              fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
+                method: 'DELETE',
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               showToast(
                 isFa ? 'حساب کاربری حذف شد.' : 'User account removed.'
               );
@@ -1904,6 +2231,22 @@ export default function App() {
                   : tck
               );
               updateDb({ ...db, tickets: nextTickets });
+              fetch(`/api/tickets/${encodeURIComponent(ticketId)}/reply`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  senderRole: 'admin',
+                  senderName: db.settings.adminDisplayName,
+                  messageText: replyText,
+                  attachmentDataUrl,
+                  nextStatus,
+                }),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               showToast(
                 isFa
                   ? 'پاسخ مدیریت با موفقیت در تیکت ثبت شد.'
@@ -1916,6 +2259,14 @@ export default function App() {
                 nextMap[uId] = list.filter((p) => p.id !== promptId);
               });
               updateDb({ ...db, promptsByUser: nextMap });
+              fetch(`/api/prompts/${encodeURIComponent(promptId)}`, {
+                method: 'DELETE',
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
             }}
             onPurgeData={(options) => {
               const res = purgeDatabaseRecords(db, options);
@@ -1924,6 +2275,16 @@ export default function App() {
                 res.removedLogsCount +
                 res.removedOrdersCount;
               updateDb(res.updatedDb);
+              fetch('/api/admin/purge', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(options),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               showToast(
                 isFa
                   ? `پاکسازی دیتابیس انجام شد: ${totalRemoved} رکورد قدیمی/ردشده به طور دائمی حذف گردید.`
@@ -1939,26 +2300,27 @@ export default function App() {
                 settings: nextSettings,
                 packages: nextPackages,
               });
+              fetch('/api/admin/settings', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  settings: nextSettings,
+                  packages: nextPackages,
+                }),
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
             }}
             onSendTestAdminEmail={() => {
-              const nowStr = new Date().toLocaleDateString('fa-IR');
-              const testNotif: AdminNotificationItem = {
-                id: `notif-${Date.now()}`,
-                type: 'test_email',
-                titleFa: `ارسال ایمیل تست سیستم به ${db.settings.adminNotificationEmail}`,
-                titleEn: `System Test Email Dispatched to ${db.settings.adminNotificationEmail}`,
-                detailFa:
-                  'اتصال سرویس اطلاع‌رسانی ایمیل مدیریت برقرار و فعال است.',
-                detailEn: 'Admin notification email pipeline verified active.',
-                targetEmail: db.settings.adminNotificationEmail,
-                createdAt: nowStr,
-                read: false,
-                targetModule: 'overview',
-              };
-              updateDb({
-                ...db,
-                notifications: [testNotif, ...db.notifications],
-              });
+              fetch('/api/admin/test-email', { method: 'POST' })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               showToast(
                 isFa
                   ? `ایمیل تست به ${db.settings.adminNotificationEmail} ارسال و در لاگ ثبت شد.`
@@ -1969,6 +2331,16 @@ export default function App() {
               const res = saveOrUpdateBlogArticle(db, articleInput);
               if (res.success && res.updatedDb) {
                 updateDb(res.updatedDb);
+                fetch('/api/admin/articles', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(articleInput),
+                })
+                  .then((r) => r.json())
+                  .then((data) => {
+                    if (data?.state) updateDb(data.state);
+                  })
+                  .catch(() => {});
                 showToast(
                   isFa
                     ? `مقاله «${res.article?.titleFa}» در وبلاگ ذخیره و منتشر شد.`
@@ -1985,6 +2357,14 @@ export default function App() {
             onDeleteBlogArticle={(articleId) => {
               const nextDb = deleteBlogArticleByAdmin(db, articleId);
               updateDb(nextDb);
+              fetch(`/api/admin/articles/${encodeURIComponent(articleId)}`, {
+                method: 'DELETE',
+              })
+                .then((r) => r.json())
+                .then((data) => {
+                  if (data?.state) updateDb(data.state);
+                })
+                .catch(() => {});
               showToast(
                 isFa ? 'مقاله از وبلاگ حذف شد.' : 'Article deleted from blog.'
               );
@@ -2018,13 +2398,18 @@ export default function App() {
         }}
       />
 
-      {/* Real Password-Based Login & Registration Modal */}
+      {/* Real Password-Based & Google OAuth Login & Registration Modal */}
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         uiLang={uiLang}
         db={db}
-        onLoginSuccess={(loggedInUser) => {
+        onLoginSuccess={(loggedInUser, updatedState) => {
+          if (updatedState) {
+            updateDb(updatedState);
+          } else {
+            syncLiveBackendDatabase();
+          }
           if (loggedInUser.role === 'admin') {
             setIsAdminLoggedIn(true);
             setCurrentUserId(null);

@@ -881,4 +881,131 @@ test('resolveSinglePlatformAction strictly maps each of the 8 destinations 1-to-
   assert.ok(antiGravityAction.href.startsWith('https://idx.google.com/'));
 });
 
+test('Production database has zero mock users/orders/tickets, provisions Google OAuth users cleanly, and enforces non-resettable 10-token guest quota & live Admin CRUD', async () => {
+  const { createProductionSaasDatabase, provisionOrFetchGoogleUser } =
+    await import('./saasStore');
+  const { PersistentDatabaseService } = await import(
+    '../services/DatabaseService'
+  );
+
+  // 1. Verify production database contains zero mock users ("سارا محمدی" is completely absent)
+  const prodDb = createProductionSaasDatabase();
+  assert.equal(prodDb.users.length, 0);
+  assert.equal(prodDb.orders.length, 0);
+  assert.equal(prodDb.tickets.length, 0);
+
+  // 2. Verify Google OAuth provisioning creates a real user with 10 starter tokens & 7 days
+  const googleRes1 = provisionOrFetchGoogleUser(prodDb, {
+    uid: 'google-uid-999',
+    email: 'real.developer@gmail.com',
+    fullName: 'کیوان صادقی',
+    photoUrl: 'https://lh3.googleusercontent.com/a/default-user',
+  });
+  assert.equal(googleRes1.success, true);
+  assert.equal(googleRes1.isNewUser, true);
+  assert.equal(googleRes1.user?.email, 'real.developer@gmail.com');
+  assert.equal(googleRes1.user?.tokens, 10);
+  assert.equal(googleRes1.user?.remainingDays, 7);
+  assert.equal(googleRes1.user?.authProvider, 'google');
+  assert.equal(googleRes1.updatedDb?.users.length, 1);
+
+  // Re-authenticating the same Google user fetches existing account without duplicating
+  const googleRes2 = provisionOrFetchGoogleUser(googleRes1.updatedDb!, {
+    uid: 'google-uid-999',
+    email: 'real.developer@gmail.com',
+    fullName: 'کیوان صادقی',
+  });
+  assert.equal(googleRes2.success, true);
+  assert.equal(googleRes2.isNewUser, false);
+  assert.equal(googleRes2.updatedDb?.users.length, 1);
+
+  // 3. Verify PersistentDatabaseService enforces 10-token lifetime guest quota across IP & Cookie
+  const liveDb = new PersistentDatabaseService({ persistToDisk: false });
+  const initialGuest = liveDb.getGuestQuota({
+    ip: '203.0.113.45',
+    cookieGuestId: 'guest-cookie-abc',
+    headerGuestId: 'fp-111',
+  });
+  assert.equal(initialGuest.remainingTokens, 10);
+
+  // Deduct 8 tokens (Advanced mode) = 8 tokens used, 2 remaining
+  const deductAdv = liveDb.deductTokensForGeneration({
+    userId: null,
+    isAdmin: false,
+    mode: 'advanced',
+    ip: '203.0.113.45',
+    cookieGuestId: 'guest-cookie-abc',
+    headerGuestId: 'fp-111',
+  });
+  assert.equal(deductAdv.allowed, true);
+  assert.equal(deductAdv.remainingTokens, 2);
+
+  // Even if guest clears localStorage (new headerGuestId) and cookies (new cookieGuestId), IP match keeps balance at 2!
+  const afterClearStorage = liveDb.getGuestQuota({
+    ip: '203.0.113.45',
+    cookieGuestId: 'brand-new-cookie',
+    headerGuestId: 'brand-new-fp',
+  });
+  assert.equal(afterClearStorage.remainingTokens, 2);
+
+  // Attempting Interactive mode (costs 3 tokens) when only 2 remain fails with GUEST_TOKENS_EXHAUSTED
+  const exhaustedAttempt = liveDb.deductTokensForGeneration({
+    userId: null,
+    isAdmin: false,
+    mode: 'interactive',
+    ip: '203.0.113.45',
+    cookieGuestId: 'brand-new-cookie',
+    headerGuestId: 'brand-new-fp',
+  });
+  assert.equal(exhaustedAttempt.allowed, false);
+  assert.equal(exhaustedAttempt.errorCode, 'GUEST_TOKENS_EXHAUSTED');
+
+  // 4. Verify live Admin CRUD mutations (OAuth user, ticket creation/resolution, user token edit, article deletion)
+  const oauthProvisioned = liveDb.loginOrProvisionGoogleUser({
+    uid: 'g-live-1',
+    email: 'nima.architect@gmail.com',
+    fullName: 'نیما معمار',
+  });
+  assert.equal(oauthProvisioned.success, true);
+  const createdUser = oauthProvisioned.user!;
+  assert.equal(liveDb.getState().users.length, 1);
+
+  // User creates a support ticket -> appears immediately in Admin metrics & state
+  const ticketRes = liveDb.createSupportTicket({
+    userId: createdUser.id,
+    title: 'سوال درباره اتصال وب‌هوک',
+    department: 'technical',
+    priority: 'urgent',
+    messageText: 'چگونه وب‌هوک اختصاصی تعریف کنم؟',
+  });
+  assert.equal(ticketRes.success, true);
+  assert.equal(liveDb.getSystemMetrics().openTicketsCount, 1);
+
+  // Admin resolves the ticket -> status updates to closed
+  const replyRes = liveDb.replySupportTicket(ticketRes.ticket!.id, {
+    senderRole: 'admin',
+    senderName: 'امیر (مدیریت پلتفرم)',
+    messageText: 'از بخش حساب‌های متصل اقدام کنید.',
+    nextStatus: 'closed',
+  });
+  assert.equal(replyRes.success, true);
+  assert.equal(liveDb.getSystemMetrics().openTicketsCount, 0);
+
+  // Admin edits user tokens -> updates user balance in database
+  liveDb.updateUserByAdmin(createdUser.id, {
+    tokens: 250,
+  });
+  const updatedUserInDb = liveDb
+    .getState()
+    .users.find((u) => u.id === createdUser.id);
+  assert.equal(updatedUserInDb?.tokens, 250);
+
+  // Admin deletes a blog article -> article count decreases by 1
+  const initialArticlesCount = liveDb.getState().articles.length;
+  const firstArticleId = liveDb.getState().articles[0].id;
+  liveDb.deleteArticle(firstArticleId);
+  assert.equal(liveDb.getState().articles.length, initialArticlesCount - 1);
+});
+
+
 

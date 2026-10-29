@@ -11,6 +11,9 @@ export interface SaasUser {
   mobile: string;
   password: string;
   bio?: string;
+  photoUrl?: string;
+  authProvider?: 'google' | 'local';
+  googleUid?: string;
   tokens: number;
   activePackageTitleFa: string;
   activePackageTitleEn: string;
@@ -166,7 +169,7 @@ export interface SaasDatabaseState {
   articles: BlogArticle[];
 }
 
-const STORAGE_KEY = 'promptron_saas_db_v9';
+const STORAGE_KEY = 'promptron_saas_db_v10_live';
 
 /**
  * Generates a realistic SVG DataURL for sample payment receipts or ticket screenshots
@@ -583,29 +586,47 @@ export function createInitialSaasDatabase(): SaasDatabaseState {
   };
 }
 
+/**
+ * Clean production database state with zero hardcoded mock users, orders, or tickets.
+ * All users, tickets, and orders come strictly from live backend / PostgreSQL / Firestore persistence.
+ */
+export function createProductionSaasDatabase(): SaasDatabaseState {
+  const base = createInitialSaasDatabase();
+  return {
+    settings: base.settings,
+    packages: base.packages,
+    users: [],
+    orders: [],
+    tickets: [],
+    notifications: [],
+    promptsByUser: {},
+    articles: base.articles.map((art) => ({ ...art, comments: [] })),
+  };
+}
+
 export function loadSaasDatabase(): SaasDatabaseState {
   if (typeof window === 'undefined') {
-    return createInitialSaasDatabase();
+    return createProductionSaasDatabase();
   }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const seed = createInitialSaasDatabase();
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
-      return seed;
+      const cleanDb = createProductionSaasDatabase();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanDb));
+      return cleanDb;
     }
     const parsed = JSON.parse(raw) as SaasDatabaseState;
-    if (!parsed || !parsed.users || !parsed.settings) {
-      const seed = createInitialSaasDatabase();
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
-      return seed;
+    if (!parsed || !Array.isArray(parsed.users) || !parsed.settings) {
+      const cleanDb = createProductionSaasDatabase();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanDb));
+      return cleanDb;
     }
-    if (!Array.isArray(parsed.articles) || parsed.articles.length === 0) {
+    if (!Array.isArray(parsed.articles)) {
       parsed.articles = createSeededBlogArticles();
     }
     return parsed;
   } catch {
-    return createInitialSaasDatabase();
+    return createProductionSaasDatabase();
   }
 }
 
@@ -835,6 +856,159 @@ export function registerCustomerAccount(
     success: true,
     updatedDb,
     newUser,
+  };
+}
+
+/**
+ * Provisions a new user or fetches an existing user upon real Google OAuth authentication.
+ * Strictly prohibits mock user fallbacks.
+ */
+export function provisionOrFetchGoogleUser(
+  db: SaasDatabaseState,
+  input: {
+    uid: string;
+    email: string;
+    fullName: string;
+    photoUrl?: string;
+  }
+): {
+  success: boolean;
+  isNewUser: boolean;
+  user?: SaasUser;
+  updatedDb?: SaasDatabaseState;
+  errorFa?: string;
+  errorEn?: string;
+} {
+  const email = (input.email || '').trim().toLowerCase();
+  const uid = (input.uid || '').trim();
+  if (!email || !email.includes('@')) {
+    return {
+      success: false,
+      isNewUser: false,
+      errorFa: 'ایمیل معتبر از حساب گوگل دریافت نشد.',
+      errorEn: 'Valid email was not returned from Google OAuth.',
+    };
+  }
+
+  const isAdminEmail =
+    email === db.settings.adminNotificationEmail.trim().toLowerCase() ||
+    email === 'amissenmo@gmail.com' ||
+    email === 'nextron.team@gmail.com';
+
+  // Check if user already exists in database by Google UID or Email
+  const existingUser = db.users.find(
+    (u) =>
+      (uid && (u.id === uid || u.googleUid === uid)) ||
+      u.email.trim().toLowerCase() === email
+  );
+
+  if (existingUser) {
+    if (existingUser.status === 'banned') {
+      return {
+        success: false,
+        isNewUser: false,
+        errorFa:
+          'حساب کاربری شما توسط مدیریت مسدود شده است. لطفاً با پشتیبانی تماس بگیرید.',
+        errorEn: 'Your account has been suspended by the administrator.',
+      };
+    }
+
+    const refreshedUser: SaasUser = {
+      ...existingUser,
+      fullName: input.fullName.trim() || existingUser.fullName,
+      photoUrl: input.photoUrl || existingUser.photoUrl,
+      googleUid: uid || existingUser.googleUid,
+      authProvider: 'google',
+      role: isAdminEmail ? 'admin' : existingUser.role,
+    };
+
+    const updatedDb: SaasDatabaseState = {
+      ...db,
+      users: db.users.map((u) =>
+        u.id === existingUser.id ? refreshedUser : u
+      ),
+    };
+
+    return {
+      success: true,
+      isNewUser: false,
+      user: refreshedUser,
+      updatedDb,
+    };
+  }
+
+  // Provision brand-new user in database
+  const baseUsername = email
+    .split('@')[0]
+    .replace(/[^a-z0-9_.-]/gi, '_')
+    .slice(0, 20);
+  let candidateUsername = baseUsername || `user_${Date.now().toString().slice(-4)}`;
+  if (
+    db.users.some(
+      (u) => u.username.toLowerCase() === candidateUsername.toLowerCase()
+    )
+  ) {
+    candidateUsername = `${candidateUsername}_${Math.floor(100 + Math.random() * 900)}`;
+  }
+
+  const nowStr = new Date().toLocaleDateString('fa-IR');
+  const newUserId = uid || `usr-google-${Date.now()}`;
+  const newUser: SaasUser = {
+    id: newUserId,
+    role: isAdminEmail ? 'admin' : 'customer',
+    fullName: input.fullName.trim() || candidateUsername,
+    username: candidateUsername,
+    email,
+    mobile: '',
+    password: `oauth_${uid || Date.now()}`,
+    bio: 'حساب متصل به Google OAuth',
+    photoUrl: input.photoUrl,
+    authProvider: 'google',
+    googleUid: uid,
+    tokens: isAdminEmail ? 9999 : 10,
+    activePackageTitleFa: isAdminEmail
+      ? 'دسترسی مدیریت کل پلتفرم'
+      : 'بسته آزمایشی رایگان (۱۰ توکن)',
+    activePackageTitleEn: isAdminEmail
+      ? 'Master Admin Access'
+      : 'Free Starter Trial (10 Tokens)',
+    remainingDays: isAdminEmail ? 365 : 7,
+    totalValidityDays: isAdminEmail ? 365 : 7,
+    status: 'active',
+    createdAt: nowStr,
+  };
+
+  const newNotif: AdminNotificationItem = {
+    id: `notif-${Date.now()}`,
+    type: 'registration',
+    titleFa: `ورود و ثبت‌نام با گوگل (Google OAuth): ${newUser.fullName} (${email})`,
+    titleEn: `New Google OAuth Registration: ${newUser.fullName} (${email})`,
+    detailFa: `شناسه کاربری: @${newUser.username} | ۱۰ توکن هدیه و ۷ روز اعتبار اولیه فعال شد.`,
+    detailEn: `Username: @${newUser.username} | 10 starter tokens & 7 trial days provisioned.`,
+    targetEmail: db.settings.adminNotificationEmail,
+    createdAt: nowStr,
+    read: false,
+    targetModule: 'users',
+    targetEntityId: newUser.id,
+  };
+
+  const updatedDb: SaasDatabaseState = {
+    ...db,
+    users: [newUser, ...db.users],
+    notifications: db.settings.notifyOnRegistration
+      ? [newNotif, ...db.notifications]
+      : db.notifications,
+    promptsByUser: {
+      ...db.promptsByUser,
+      [newUser.id]: [],
+    },
+  };
+
+  return {
+    success: true,
+    isNewUser: true,
+    user: newUser,
+    updatedDb,
   };
 }
 

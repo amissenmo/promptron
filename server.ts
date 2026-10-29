@@ -12,6 +12,7 @@ import {
 } from './src/utils/promptEngine.ts';
 import {
   generateOptimizedPromptViaApi,
+  streamOptimizedPromptViaApi,
   generateClarifyingQuestionsViaService,
   callGapGptChatCompletion,
   getGapGptConfig,
@@ -26,6 +27,7 @@ import {
   sanitizeNoEmojiText,
 } from './src/services/PromptGeneratorService.ts';
 import { globalPromptQueue } from './src/services/PromptQueueService.ts';
+import { liveDatabase } from './src/services/DatabaseService.ts';
 
 dotenv.config();
 
@@ -52,6 +54,36 @@ function getGeminiClient(customApiKey?: string): GoogleGenAI | null {
   });
 }
 
+function parseCookies(cookieHeader?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  cookieHeader.split(';').forEach((pair) => {
+    const idx = pair.indexOf('=');
+    if (idx > 0) {
+      const k = pair.slice(0, idx).trim();
+      const v = decodeURIComponent(pair.slice(idx + 1).trim());
+      out[k] = v;
+    }
+  });
+  return out;
+}
+
+function resolveClientIp(req: express.Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.socket?.remoteAddress || req.ip || '127.0.0.1';
+}
+
+function setGuestCookieHeader(res: express.Response, guestId: string): void {
+  const cookieValue = encodeURIComponent(guestId);
+  res.setHeader(
+    'Set-Cookie',
+    `promptron_guest_id=${cookieValue}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax`
+  );
+}
+
 function resolveRequestCustomerId(req: express.Request): string {
   const bodyCustomer =
     typeof req.body?.customerId === 'string' ? req.body.customerId.trim() : '';
@@ -60,7 +92,7 @@ function resolveRequestCustomerId(req: express.Request): string {
   if (typeof headerCustomer === 'string' && headerCustomer.trim()) {
     return headerCustomer.trim();
   }
-  return req.ip || 'guest-client';
+  return resolveClientIp(req) || 'guest-client';
 }
 
 async function startServer() {
@@ -69,7 +101,369 @@ async function startServer() {
 
   app.use(express.json({ limit: '5mb' }));
 
-  // 1. Live API Connection Test & 1-Token Health Check (max_tokens: 1 to preserve token balance)
+  // ===========================================================================
+  // 0. LIVE DATABASE STATE, GUEST QUOTA & AUTHENTICATION ENDPOINTS
+  // ===========================================================================
+  app.get('/api/db/state', (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const headerGuestId =
+      typeof req.headers['x-guest-id'] === 'string'
+        ? req.headers['x-guest-id']
+        : undefined;
+    const guestQuota = liveDatabase.getGuestQuota({
+      ip: resolveClientIp(req),
+      cookieGuestId: cookies.promptron_guest_id,
+      headerGuestId,
+    });
+    setGuestCookieHeader(res, guestQuota.cookieGuestId);
+
+    return res.json({
+      state: liveDatabase.getState(),
+      metrics: liveDatabase.getSystemMetrics(),
+      guestQuota,
+    });
+  });
+
+  app.get('/api/guest/quota', (req, res) => {
+    const cookies = parseCookies(req.headers.cookie);
+    const headerGuestId =
+      typeof req.headers['x-guest-id'] === 'string'
+        ? req.headers['x-guest-id']
+        : undefined;
+    const guestQuota = liveDatabase.getGuestQuota({
+      ip: resolveClientIp(req),
+      cookieGuestId: cookies.promptron_guest_id,
+      headerGuestId,
+    });
+    setGuestCookieHeader(res, guestQuota.cookieGuestId);
+    return res.json(guestQuota);
+  });
+
+  app.post('/api/auth/google', (req, res) => {
+    const { uid, email, fullName, photoUrl } = req.body || {};
+    const result = liveDatabase.loginOrProvisionGoogleUser({
+      uid: String(uid || ''),
+      email: String(email || ''),
+      fullName: String(fullName || ''),
+      photoUrl: photoUrl ? String(photoUrl) : undefined,
+    });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const { identifier = '', password = '' } = req.body || {};
+    const result = liveDatabase.loginWithCredentials(
+      String(identifier),
+      String(password)
+    );
+    if (!result.success) {
+      return res.status(401).json(result);
+    }
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/auth/register', (req, res) => {
+    const {
+      fullName = '',
+      username = '',
+      email = '',
+      mobile = '',
+      password = '',
+      confirmPassword = '',
+    } = req.body || {};
+    const result = liveDatabase.registerCustomer({
+      fullName: String(fullName),
+      username: String(username),
+      email: String(email),
+      mobile: String(mobile),
+      password: String(password),
+      confirmPassword: String(confirmPassword),
+    });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  // ===========================================================================
+  // 0B. REAL-TIME ADMIN & USER CRUD ENDPOINTS
+  // ===========================================================================
+  app.get('/api/admin/metrics', (_req, res) => {
+    return res.json({
+      metrics: liveDatabase.getSystemMetrics(),
+      queue: globalPromptQueue.getStats(),
+      errorLogsCount: getBackendApiErrorLogs().length,
+    });
+  });
+
+  app.patch('/api/admin/users/:id', (req, res) => {
+    const result = liveDatabase.updateUserByAdmin(req.params.id, req.body || {});
+    if (!result.success) {
+      return res.status(404).json(result);
+    }
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/admin/users/:id/ban', (req, res) => {
+    const nextStatus = req.body?.status === 'banned' ? 'banned' : 'active';
+    const result = liveDatabase.setBanStatusByAdmin(req.params.id, nextStatus);
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.delete('/api/admin/users/:id', (req, res) => {
+    const result = liveDatabase.deleteUserByAdmin(req.params.id);
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.patch('/api/users/:id/profile', (req, res) => {
+    const {
+      fullName = '',
+      username = '',
+      email = '',
+      mobile = '',
+      bio = '',
+    } = req.body || {};
+    const result = liveDatabase.updateCustomerProfile(req.params.id, {
+      fullName: String(fullName),
+      username: String(username),
+      email: String(email),
+      mobile: String(mobile),
+      bio: String(bio),
+    });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  });
+
+  app.patch('/api/users/:id/password', (req, res) => {
+    const {
+      currentPassword = '',
+      newPassword = '',
+      confirmPassword = '',
+    } = req.body || {};
+    const result = liveDatabase.updateCustomerPassword(req.params.id, {
+      currentPassword: String(currentPassword),
+      newPassword: String(newPassword),
+      confirmPassword: String(confirmPassword),
+    });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  });
+
+  app.post('/api/tickets', (req, res) => {
+    const {
+      userId = '',
+      title = '',
+      department = 'technical',
+      priority = 'normal',
+      messageText = '',
+      attachmentDataUrl,
+    } = req.body || {};
+    if (!userId || !title.trim() || !messageText.trim()) {
+      return res.status(400).json({
+        success: false,
+        errorFa: 'عنوان و متن پیام تیکت الزامی است.',
+      });
+    }
+    const result = liveDatabase.createSupportTicket({
+      userId: String(userId),
+      title: String(title),
+      department,
+      priority,
+      messageText: String(messageText),
+      attachmentDataUrl,
+    });
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/tickets/:id/reply', (req, res) => {
+    const {
+      senderRole = 'customer',
+      senderName,
+      messageText = '',
+      attachmentDataUrl,
+      nextStatus,
+    } = req.body || {};
+    const result = liveDatabase.replySupportTicket(req.params.id, {
+      senderRole: senderRole === 'admin' ? 'admin' : 'customer',
+      senderName,
+      messageText: String(messageText),
+      attachmentDataUrl,
+      nextStatus,
+    });
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/orders', (req, res) => {
+    const {
+      userId = '',
+      packageId = '',
+      pkg,
+      depositorName = '',
+      cardLast4 = '',
+      trackingCode = '',
+      paymentDateTime = '',
+      receiptImageDataUrl = '',
+      notes = '',
+    } = req.body || {};
+    const resolvedPackageId = String(packageId || pkg?.id || '');
+    const result = liveDatabase.createPaymentOrder({
+      userId: String(userId),
+      packageId: resolvedPackageId,
+      depositorName: String(depositorName),
+      cardLast4: String(cardLast4),
+      trackingCode: String(trackingCode),
+      paymentDateTime: String(paymentDateTime),
+      receiptImageDataUrl: String(receiptImageDataUrl),
+      notes: String(notes),
+    });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/admin/orders/:id/approve', (req, res) => {
+    const result = liveDatabase.approveOrder(req.params.id);
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/admin/orders/:id/reject', (req, res) => {
+    const { reason = '' } = req.body || {};
+    const result = liveDatabase.rejectOrder(req.params.id, String(reason));
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/admin/articles', (req, res) => {
+    const result = liveDatabase.saveArticle(req.body || {});
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.delete('/api/admin/articles/:id', (req, res) => {
+    const result = liveDatabase.deleteArticle(req.params.id);
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/articles/:id/comments', (req, res) => {
+    const { userId = '', user, isAdmin = false, content = '' } = req.body || {};
+    const resolvedUserId = String(userId || user?.id || '');
+    const resolvedIsAdmin = Boolean(isAdmin || user?.role === 'admin');
+    const result = liveDatabase.addArticleComment({
+      articleIdOrSlug: req.params.id,
+      userId: resolvedUserId,
+      isAdmin: resolvedIsAdmin,
+      content: String(content),
+    });
+    if (!result.success) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  });
+
+  app.post('/api/prompts/save', (req, res) => {
+    const { userId, prompt } = req.body || {};
+    if (!prompt || !prompt.id) {
+      return res.status(400).json({ success: false });
+    }
+    const result = liveDatabase.saveGeneratedPromptForUser(userId, prompt);
+    return res.json({ success: true, ...result });
+  });
+
+  app.delete('/api/prompts/:id', (req, res) => {
+    const userId =
+      typeof req.query.userId === 'string' ? req.query.userId : undefined;
+    const result = liveDatabase.deletePromptById(req.params.id, userId);
+    return res.json(result);
+  });
+
+  app.put('/api/admin/settings', (req, res) => {
+    const { settings, packages } = req.body || {};
+    if (!settings || !Array.isArray(packages)) {
+      return res.status(400).json({ success: false });
+    }
+    const result = liveDatabase.updateSettingsAndPackages(settings, packages);
+    return res.json(result);
+  });
+
+  app.post('/api/admin/purge', (req, res) => {
+    const {
+      purgeClosedTickets = true,
+      purgeOldLogs = false,
+      purgeRejectedOrders = true,
+    } = req.body || {};
+    const result = liveDatabase.purgeData({
+      purgeClosedTickets: Boolean(purgeClosedTickets),
+      purgeOldLogs: Boolean(purgeOldLogs),
+      purgeRejectedOrders: Boolean(purgeRejectedOrders),
+    });
+    return res.json({
+      ...result,
+      metrics: liveDatabase.getSystemMetrics(),
+    });
+  });
+
+  app.post('/api/admin/notifications/read', (req, res) => {
+    const { notifId } = req.body || {};
+    const result = liveDatabase.markNotificationRead(notifId);
+    return res.json(result);
+  });
+
+  app.post('/api/admin/test-email', (_req, res) => {
+    const result = liveDatabase.sendTestAdminEmail();
+    return res.json(result);
+  });
+
+  // ===========================================================================
+  // 1. Live API Connection Test & 1-Token Health Check (max_tokens: 1)
+  // ===========================================================================
   app.get('/api/health/llm', async (_req, res) => {
     const pingResult = await pingExternalLlmWithOneToken({
       model: 'gemini-2.0-flash',
@@ -225,7 +619,153 @@ async function startServer() {
     }
   });
 
-  // 3. Server-Side Smart 3-Tier + Destination Agent Prompt Synthesis via GapGPT (`https://api.gapgpt.app/v1/chat/completions`)
+  // ===========================================================================
+  // 3A. REAL-TIME SERVER-SENT EVENTS (SSE) STREAMING PROMPT GENERATION
+  //     Enforces strict DB token deduction (Authenticated Users + 10-Token Guest Quota)
+  // ===========================================================================
+  app.post('/api/generate-stream', async (req, res) => {
+    const customerId = resolveRequestCustomerId(req);
+    const rateCheck = customerRateLimiter.checkAndRecord(customerId);
+    if (!rateCheck.allowed) {
+      return res.status(429).json({
+        error: sanitizeNoEmojiText(getUserFacingErrorToastMessage('fa')),
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      });
+    }
+
+    const {
+      category = 'general',
+      mode = 'fast',
+      tier,
+      targetAI = 'chatgpt',
+      outputLanguage = 'English',
+      userInput = '',
+      clarifications = {},
+      interactiveQA,
+      threadHistory,
+      projectId,
+      projectTitle,
+      parentPromptId,
+      stepNumber,
+      customApiKey,
+      userId,
+      isAdmin,
+      guestId,
+    } = req.body || {};
+
+    const routed = resolveSmartTierModel(tier ?? mode, targetAI);
+    const cookies = parseCookies(req.headers.cookie);
+    const headerGuestId =
+      typeof req.headers['x-guest-id'] === 'string'
+        ? req.headers['x-guest-id']
+        : typeof guestId === 'string'
+        ? guestId
+        : undefined;
+
+    const tokenCheck = liveDatabase.deductTokensForGeneration({
+      userId: userId || (customerId !== 'guest' ? customerId : null),
+      isAdmin: Boolean(isAdmin),
+      mode: routed.mode,
+      ip: resolveClientIp(req),
+      cookieGuestId: cookies.promptron_guest_id,
+      headerGuestId,
+    });
+
+    if (tokenCheck.cookieGuestId) {
+      setGuestCookieHeader(res, tokenCheck.cookieGuestId);
+    }
+
+    if (!tokenCheck.allowed) {
+      return res.status(402).json({
+        error: sanitizeNoEmojiText(
+          tokenCheck.errorFa || 'موجودی توکن کافی نیست.'
+        ),
+        errorEn: tokenCheck.errorEn,
+        code: tokenCheck.errorCode,
+        remainingTokens: tokenCheck.remainingTokens,
+        cost: tokenCheck.cost,
+      });
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+
+    const writeSse = (event: string, payload: unknown) => {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    writeSse('meta', {
+      remainingTokens: tokenCheck.remainingTokens,
+      newBalance: tokenCheck.remainingTokens,
+      cost: tokenCheck.cost,
+      routedModel: routed.primaryModel,
+      destinationAgent: routed.destinationAgent,
+      tierNumber: routed.tierNumber,
+    });
+
+    const ai = getGeminiClient(customApiKey);
+    try {
+      const generatedItem = await streamOptimizedPromptViaApi(
+        ai,
+        {
+          category,
+          mode: routed.mode,
+          tier: routed.tierNumber,
+          targetAI,
+          outputLanguage,
+          userInput,
+          clarifications,
+          interactiveQA,
+          threadHistory,
+          projectId,
+          projectTitle,
+          parentPromptId,
+          stepNumber,
+          customApiKey,
+          customerId,
+        },
+        (delta, accumulatedConcise) => {
+          writeSse('chunk', {
+            delta,
+            accumulatedConcise,
+          });
+        }
+      );
+
+      const enrichedItem = {
+        ...generatedItem,
+        title: generatedItem.title || String(userInput).slice(0, 45),
+        saved: false,
+      };
+
+      const savedDb = liveDatabase.saveGeneratedPromptForUser(
+        userId || customerId,
+        enrichedItem
+      );
+
+      writeSse('complete', {
+        item: enrichedItem,
+        result: enrichedItem,
+        remainingTokens: tokenCheck.remainingTokens,
+        newBalance: tokenCheck.remainingTokens,
+        cost: tokenCheck.cost,
+        state: savedDb.state,
+      });
+      res.end();
+    } catch (err) {
+      writeSse('error', {
+        error: sanitizeNoEmojiText(
+          err instanceof Error
+            ? err.message
+            : getUserFacingErrorToastMessage('fa')
+        ),
+      });
+      res.end();
+    }
+  });
+
+  // 3B. Server-Side Smart 3-Tier + Destination Agent Prompt Synthesis via GapGPT
   app.post('/api/generate-prompt', async (req, res) => {
     const customerId = resolveRequestCustomerId(req);
     const rateCheck = customerRateLimiter.checkAndRecord(customerId);
@@ -311,7 +851,7 @@ async function startServer() {
     return res.json(item);
   });
 
-  // 3b. Unified Production Queue Endpoint (`/api/generate` & `/api/jobs/generate-prompt`)
+  // 3C. Unified Production Queue Endpoint (`/api/generate` & `/api/jobs/generate-prompt`)
   const handleEnqueuePromptGeneration = (
     req: express.Request,
     res: express.Response
@@ -432,7 +972,7 @@ async function startServer() {
     });
   });
 
-  // 4. CMS "Auto-Design & SEO Optimize" Endpoint (`✨ بهینه‌سازی و سئوی خودکار متون`)
+  // 4. CMS "Auto-Design & SEO Optimize" Endpoint
   app.post('/api/cms/seo-optimize', async (req, res) => {
     const customerId = resolveRequestCustomerId(req);
     const rateCheck = customerRateLimiter.checkAndRecord(customerId);

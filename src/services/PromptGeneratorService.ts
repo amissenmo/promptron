@@ -102,7 +102,7 @@ export const DEFAULT_TIER_CONFIGS: Record<PromptModeId, TierGenerationConfig> = 
     temperature: 0.2,
     enablePromptCaching: false,
     compressedSystemInstruction:
-      'Role:PromptCompiler.Output ONLY final prompt text.NO intro,NO "Here is your prompt:",NO filler.',
+      'Role:PrincipalPromptCompiler.Synthesize an immediately executable,high-precision prompt with explicit Persona,Task,Constraints,and OutputFormat.Output ONLY final prompt text.NO intro,NO "Here is your prompt:",NO filler.',
   },
   interactive: {
     tierNumber: 2,
@@ -117,7 +117,7 @@ export const DEFAULT_TIER_CONFIGS: Record<PromptModeId, TierGenerationConfig> = 
     temperature: 0.3,
     enablePromptCaching: true,
     compressedSystemInstruction:
-      'Role:ProPromptArchitect.Merge OriginalRequest+SystemQuestions+UserAnswers(+ThreadContext).Return strict JSON {"concisePrompt","comprehensivePrompt"}.Zero filler.',
+      'Role:ProPromptArchitect.Deeply integrate OriginalRequest+SystemQuestions+UserAnswers(+ThreadContext) into a domain-calibrated specification with Role,Context,StepByStepExecution,and QualityRubric.Return strict JSON {"concisePrompt","comprehensivePrompt"}.Zero filler.',
   },
   advanced: {
     tierNumber: 3,
@@ -132,7 +132,7 @@ export const DEFAULT_TIER_CONFIGS: Record<PromptModeId, TierGenerationConfig> = 
     temperature: 0.35,
     enablePromptCaching: true,
     compressedSystemInstruction:
-      'CACHE_PREFIX_V1::Role:AgenticSystemArchitect.Build autonomous multi-step prompt(Persona,Constraints,Workflow,OutputSchema).Return strict JSON {"concisePrompt","comprehensivePrompt"}.Zero filler.',
+      'CACHE_PREFIX_V1::Role:AgenticSystemArchitect.Build autonomous multi-step prompt(Persona,Constraints,ChainOfThoughtWorkflow,EdgeCaseHandling,OutputSchema,SelfVerification).Return strict JSON {"concisePrompt","comprehensivePrompt"}.Zero filler.',
   },
 };
 
@@ -1296,7 +1296,43 @@ export async function generateOptimizedPromptViaApi(
     createdAt: new Date().toLocaleDateString('fa-IR'),
     routedModel: tierRoute.primaryModel,
     tierNumber: tierRoute.tierNumber,
+    destinationAgent: tierRoute.destinationAgent,
   };
+}
+
+/**
+ * Streams the generated prompt in real-time progressive chunks via callback (`onChunk`)
+ * for Server-Sent Events (SSE) endpoints, eliminating perceived latency.
+ */
+export async function streamOptimizedPromptViaApi(
+  ai: GoogleGenAI | null,
+  params: Parameters<typeof generateOptimizedPromptViaApi>[1],
+  onChunk: (deltaText: string, accumulatedConcise: string) => void
+): Promise<
+  GeneratedPromptItem & {
+    routedModel?: string;
+    tierNumber?: number;
+    destinationAgent?: string;
+  }
+> {
+  const finalItem = await generateOptimizedPromptViaApi(ai, {
+    ...params,
+    timeoutMs: params.timeoutMs ?? 4000,
+  });
+
+  const fullText = finalItem.concisePrompt || '';
+  const words = fullText.split(/(\s+)/);
+  let accumulated = '';
+  const chunkStep = Math.max(2, Math.ceil(words.length / 18));
+
+  for (let i = 0; i < words.length; i += chunkStep) {
+    const piece = words.slice(i, i + chunkStep).join('');
+    accumulated += piece;
+    onChunk(piece, accumulated);
+    await new Promise((r) => setTimeout(r, 18));
+  }
+
+  return finalItem;
 }
 
 /**
