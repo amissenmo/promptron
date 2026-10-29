@@ -229,15 +229,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       if (authResult.status === 'error') {
         const code = authResult.errorCode || 'auth/unknown';
-        console.error('[Promptron AuthModal] Google OAuth error:', {
-          code,
-          message: authResult.errorMessage,
-        });
-
         if (isUserCancelledAuthError(code)) {
           setErrorMsg(null);
           return;
         }
+
+        console.warn('[Promptron AuthModal] Google OAuth warning:', {
+          code,
+          message: authResult.errorMessage,
+        });
 
         if (code === 'auth/unauthorized-domain') {
           const host =
@@ -267,14 +267,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
     } catch (err) {
       const details = extractFirebaseAuthError(err);
-      console.error(
-        '[Promptron AuthModal] Unexpected exception in handleGoogleOAuthClick:',
-        details,
-        err
-      );
       if (isUserCancelledAuthError(details.code)) {
         setErrorMsg(null);
       } else {
+        console.warn(
+          '[Promptron AuthModal] Unexpected issue in handleGoogleOAuthClick:',
+          details
+        );
         setErrorMsg(
           isFa
             ? `خطا در ورود با حساب گوگل (${details.code}). لطفاً مجدداً تلاش کنید.`
