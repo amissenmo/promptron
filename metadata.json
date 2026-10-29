@@ -1,6 +1,6 @@
 {
-  "name": "PromptCraft",
-  "description": "Minimalist AI Prompt Engineering platform with 3-tier prompt synthesis, interactive clarifying questions, inline variable editing, live sandbox testing, and bilingual English/Persian support.",
+  "name": "Promptron",
+  "description": "Promptron (پرامپترون) — پلتفرم تخصصی ساخت پرامت، پرامت نویسی، مهندسی پرامت و ایجنت هوش مصنوعی (ai) با مسیریابی هوشمند ۳ لایه و پشتیبانی دوزبانه فارسی و انگلیسی.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -37,6 +37,12 @@ import {
   getPromptTextDirection,
 } from '../utils/promptEngine';
 import { CATEGORIES, PROMPT_MODES } from '../data/translations';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import {
+  supportTicketSchema,
+  SupportTicketFormValues,
+} from '../utils/validationSchemas';
 
 export type DashboardSubTab =
   | 'overview'
@@ -61,6 +67,9 @@ interface UserDashboardViewProps {
     title: string;
     department: TicketDepartment;
     priority: TicketPriority;
+    mobile: string;
+    nationalId: string;
+    email: string;
     messageText: string;
     attachmentDataUrl?: string;
   }) => void;
@@ -127,13 +136,27 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
   const [activeTicketId, setActiveTicketId] = useState<string | null>(
     tickets[0]?.id || null
   );
-  const [ticketTitle, setTicketTitle] = useState('');
-  const [ticketDept, setTicketDept] = useState<TicketDepartment>('billing');
-  const [ticketPriority, setTicketPriority] =
-    useState<TicketPriority>('normal');
-  const [ticketBody, setTicketBody] = useState('');
   const [ticketAttachment, setTicketAttachment] = useState('');
   const [ticketAttachmentName, setTicketAttachmentName] = useState('');
+
+  const {
+    register: registerTicket,
+    handleSubmit: handleTicketFormSubmit,
+    reset: resetTicketForm,
+    formState: { errors: ticketErrors },
+  } = useForm<SupportTicketFormValues>({
+    resolver: zodResolver(supportTicketSchema),
+    mode: 'onTouched',
+    defaultValues: {
+      title: '',
+      department: 'billing',
+      priority: 'normal',
+      mobile: user?.mobile || '',
+      nationalId: user?.nationalId || '',
+      email: user?.email || '',
+      messageText: '',
+    },
+  });
 
   // Reply Ticket State
   const [replyText, setReplyText] = useState('');
@@ -257,18 +280,26 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleCreateTicketSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!ticketTitle.trim() || !ticketBody.trim()) return;
+  const onValidCreateTicketSubmit = (values: SupportTicketFormValues) => {
     onCreateTicket({
-      title: ticketTitle.trim(),
-      department: ticketDept,
-      priority: ticketPriority,
-      messageText: ticketBody.trim(),
+      title: values.title.trim(),
+      department: values.department,
+      priority: values.priority,
+      mobile: values.mobile.trim(),
+      nationalId: values.nationalId.trim(),
+      email: values.email.trim(),
+      messageText: values.messageText.trim(),
       attachmentDataUrl: ticketAttachment || undefined,
     });
-    setTicketTitle('');
-    setTicketBody('');
+    resetTicketForm({
+      title: '',
+      department: 'billing',
+      priority: 'normal',
+      mobile: user?.mobile || '',
+      nationalId: user?.nationalId || '',
+      email: user?.email || '',
+      messageText: '',
+    });
     setTicketAttachment('');
     setTicketAttachmentName('');
     setNewTicketOpen(false);
@@ -1209,28 +1240,31 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
             </div>
             <button
               type="button"
+              data-testid="new-ticket-toggle-button"
               onClick={() => setNewTicketOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#111111] hover:bg-black text-white text-xs sm:text-sm font-bold cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{isFa ? 'ثبت تیکت جدید' : 'New Support Ticket'}</span>
             </button>
           </div>
 
-          {/* Collapsible New Ticket Form with Image Upload */}
+          {/* Collapsible New Ticket Form with Strict Zod Validation & Image Upload */}
           {newTicketOpen && (
             <form
-              onSubmit={handleCreateTicketSubmit}
-              className="bg-white rounded-3xl border-2 border-[#1A73E8] m3-composer-shadow p-6 space-y-4"
+              onSubmit={handleTicketFormSubmit(onValidCreateTicketSubmit)}
+              data-testid="support-ticket-form"
+              noValidate
+              className="bg-white dark:bg-gray-900 rounded-3xl border-2 border-[#111111] dark:border-gray-700 m3-composer-shadow p-4 sm:p-6 space-y-4"
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-sm sm:text-base font-bold text-[#1F1F1F]">
+                <h3 className="text-sm sm:text-base font-bold text-[#1F1F1F] dark:text-white">
                   {isFa ? 'ارسال تیکت پشتیبانی جدید' : 'Submit New Support Ticket'}
                 </h3>
                 <button
                   type="button"
                   onClick={() => setNewTicketOpen(false)}
-                  className="text-xs text-[#5F6368] hover:text-[#1F1F1F] cursor-pointer"
+                  className="text-xs text-[#5F6368] hover:text-[#1F1F1F] dark:hover:text-white cursor-pointer"
                 >
                   {isFa ? 'بستن فرم' : 'Close'}
                 </button>
@@ -1238,32 +1272,42 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-1">
-                  <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                  <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                     {isFa ? 'عنوان / موضوع تیکت *' : 'Ticket Subject *'}
                   </label>
                   <input
                     type="text"
-                    value={ticketTitle}
-                    onChange={(e) => setTicketTitle(e.target.value)}
+                    data-testid="ticket-title-input"
+                    {...registerTicket('title')}
                     placeholder={
                       isFa
                         ? 'مثلاً: پیگیری فعال‌سازی بسته'
                         : 'e.g. Package activation inquiry'
                     }
-                    className="w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] border border-[#E2E8F0] text-xs sm:text-sm text-[#1F1F1F] focus:outline-none focus:border-[#1A73E8]"
+                    className={`w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border text-xs sm:text-sm text-[#1F1F1F] dark:text-white focus:outline-none ${
+                      ticketErrors.title
+                        ? 'border-[#D93025]'
+                        : 'border-[#E2E8F0] dark:border-gray-700 focus:border-[#111111]'
+                    }`}
                   />
+                  {ticketErrors.title && (
+                    <p
+                      data-testid="ticket-error-title"
+                      className="mt-1 text-[11px] font-semibold text-[#D93025]"
+                    >
+                      {ticketErrors.title.message}
+                    </p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                  <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                     {isFa ? 'دپارتمان مربوطه' : 'Department'}
                   </label>
                   <select
-                    value={ticketDept}
-                    onChange={(e) =>
-                      setTicketDept(e.target.value as TicketDepartment)
-                    }
-                    className="w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] border border-[#E2E8F0] text-xs sm:text-sm text-[#1F1F1F]"
+                    data-testid="ticket-department-select"
+                    {...registerTicket('department')}
+                    className="w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs sm:text-sm text-[#1F1F1F] dark:text-white"
                   >
                     <option value="billing">
                       {isFa
@@ -1285,15 +1329,13 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                  <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                     {isFa ? 'اولویت تیکت' : 'Priority'}
                   </label>
                   <select
-                    value={ticketPriority}
-                    onChange={(e) =>
-                      setTicketPriority(e.target.value as TicketPriority)
-                    }
-                    className="w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] border border-[#E2E8F0] text-xs sm:text-sm text-[#1F1F1F]"
+                    data-testid="ticket-priority-select"
+                    {...registerTicket('priority')}
+                    className="w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs sm:text-sm text-[#1F1F1F] dark:text-white"
                   >
                     <option value="normal">{isFa ? 'عادی' : 'Normal'}</option>
                     <option value="important">
@@ -1304,27 +1346,123 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                    {isFa ? 'شماره موبایل (۱۱ رقم) *' : 'Mobile Number (11 digits) *'}
+                  </label>
+                  <input
+                    type="tel"
+                    dir="ltr"
+                    maxLength={11}
+                    inputMode="numeric"
+                    data-testid="ticket-mobile-input"
+                    {...registerTicket('mobile')}
+                    placeholder="09123456789"
+                    className={`w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border text-xs sm:text-sm text-[#1F1F1F] dark:text-white focus:outline-none ${
+                      ticketErrors.mobile
+                        ? 'border-[#D93025]'
+                        : 'border-[#E2E8F0] dark:border-gray-700 focus:border-[#111111]'
+                    }`}
+                  />
+                  {ticketErrors.mobile && (
+                    <p
+                      data-testid="ticket-error-mobile"
+                      className="mt-1 text-[11px] font-semibold text-[#D93025]"
+                    >
+                      {ticketErrors.mobile.message}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                    {isFa ? 'کد ملی (۱۰ رقم) *' : 'National ID (10 digits) *'}
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    maxLength={10}
+                    inputMode="numeric"
+                    data-testid="ticket-nationalid-input"
+                    {...registerTicket('nationalId')}
+                    placeholder="0012345678"
+                    className={`w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border text-xs sm:text-sm text-[#1F1F1F] dark:text-white focus:outline-none ${
+                      ticketErrors.nationalId
+                        ? 'border-[#D93025]'
+                        : 'border-[#E2E8F0] dark:border-gray-700 focus:border-[#111111]'
+                    }`}
+                  />
+                  {ticketErrors.nationalId && (
+                    <p
+                      data-testid="ticket-error-nationalId"
+                      className="mt-1 text-[11px] font-semibold text-[#D93025]"
+                    >
+                      {ticketErrors.nationalId.message}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                    {isFa ? 'ایمیل معتبر *' : 'Valid Email *'}
+                  </label>
+                  <input
+                    type="email"
+                    dir="ltr"
+                    data-testid="ticket-email-input"
+                    {...registerTicket('email')}
+                    placeholder="name@gmail.com"
+                    className={`w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border text-xs sm:text-sm text-[#1F1F1F] dark:text-white focus:outline-none ${
+                      ticketErrors.email
+                        ? 'border-[#D93025]'
+                        : 'border-[#E2E8F0] dark:border-gray-700 focus:border-[#111111]'
+                    }`}
+                  />
+                  {ticketErrors.email && (
+                    <p
+                      data-testid="ticket-error-email"
+                      className="mt-1 text-[11px] font-semibold text-[#D93025]"
+                    >
+                      {ticketErrors.email.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+
               <div>
-                <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
+                <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
                   {isFa ? 'متن کامل پیام یا درخواست *' : 'Message Details *'}
                 </label>
                 <textarea
                   rows={4}
-                  value={ticketBody}
-                  onChange={(e) => setTicketBody(e.target.value)}
+                  data-testid="ticket-message-input"
+                  {...registerTicket('messageText')}
                   placeholder={
                     isFa
                       ? 'سوال یا توضیحات خود را بنویسید...'
                       : 'Describe your question or issue...'
                   }
-                  className="w-full p-3.5 rounded-2xl bg-[#F8FAFD] border border-[#E2E8F0] text-xs sm:text-sm text-[#1F1F1F] focus:outline-none focus:border-[#1A73E8]"
+                  className={`w-full p-3.5 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border text-xs sm:text-sm text-[#1F1F1F] dark:text-white focus:outline-none ${
+                    ticketErrors.messageText
+                      ? 'border-[#D93025]'
+                      : 'border-[#E2E8F0] dark:border-gray-700 focus:border-[#111111]'
+                  }`}
                 />
+                {ticketErrors.messageText && (
+                  <p
+                    data-testid="ticket-error-messageText"
+                    className="mt-1 text-[11px] font-semibold text-[#D93025]"
+                  >
+                    {ticketErrors.messageText.message}
+                  </p>
+                )}
               </div>
 
               {/* Ticket Image Upload */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <label className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#F8FAFD] hover:bg-[#E8F0FE] border border-[#E2E8F0] text-xs font-bold text-[#1A73E8] cursor-pointer">
+                  <label className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#111111] dark:text-white cursor-pointer">
                     <Upload className="w-4 h-4" />
                     <span>
                       {ticketAttachmentName
@@ -1345,6 +1483,8 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                     <img
                       src={ticketAttachment}
                       alt="Ticket attachment preview"
+                      loading="lazy"
+                      decoding="async"
                       className="w-12 h-10 object-cover rounded-xl border border-[#E2E8F0]"
                     />
                   )}
@@ -1352,7 +1492,8 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
 
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold cursor-pointer"
+                  data-testid="ticket-submit-button"
+                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#111111] hover:bg-black text-white text-xs sm:text-sm font-bold cursor-pointer"
                 >
                   <Send className="w-4 h-4" />
                   <span>{isFa ? 'ارسال تیکت پشتیبانی' : 'Submit Ticket'}</span>

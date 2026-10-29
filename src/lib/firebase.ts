@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut as firebaseSignOut,
 } from 'firebase/auth';
 import {
@@ -105,7 +107,6 @@ if (typeof window !== 'undefined') {
  */
 export async function syncUserToFirestore(user: SaasUser): Promise<void> {
   if (!auth.currentUser || auth.currentUser.uid !== user.id) return;
-  const path = `users/${user.id}`;
   try {
     const existingSnap = await getDoc(doc(firestoreDb, 'users', user.id));
     if (!existingSnap.exists()) {
@@ -116,6 +117,7 @@ export async function syncUserToFirestore(user: SaasUser): Promise<void> {
         username: user.username,
         email: user.email,
         mobile: user.mobile || '',
+        nationalId: user.nationalId || '',
         bio: user.bio || '',
         photoUrl: user.photoUrl || '',
         authProvider: user.authProvider || 'google',
@@ -142,24 +144,66 @@ export interface GoogleOAuthUserPayload {
 }
 
 /**
- * Triggers real Google OAuth account selection popup via Firebase Auth (`signInWithPopup` with `prompt: 'select_account'`).
+ * Triggers native Google OAuth authentication exclusively via Firebase Auth (`signInWithPopup` or `signInWithRedirect`).
+ * Never caches or exposes user emails in local UI state.
  */
-export async function signInWithGoogleOAuthPopup(): Promise<GoogleOAuthUserPayload> {
-  const credential = await signInWithPopup(auth, googleAuthProvider);
-  const fbUser = credential.user;
-  const idToken = await fbUser.getIdToken();
-  const email = (fbUser.email || '').trim().toLowerCase();
-  const fullName =
-    (fbUser.displayName || '').trim() ||
-    (email ? email.split('@')[0] : 'Google User');
+export async function signInWithGoogleOAuthPopup(): Promise<GoogleOAuthUserPayload | null> {
+  try {
+    const credential = await signInWithPopup(auth, googleAuthProvider);
+    const fbUser = credential.user;
+    const idToken = await fbUser.getIdToken();
+    const email = (fbUser.email || '').trim().toLowerCase();
+    const fullName =
+      (fbUser.displayName || '').trim() ||
+      (email ? email.split('@')[0] : 'Google User');
 
-  return {
-    uid: fbUser.uid,
-    email,
-    fullName,
-    photoUrl: fbUser.photoURL || undefined,
-    idToken,
-  };
+    return {
+      uid: fbUser.uid,
+      email,
+      fullName,
+      photoUrl: fbUser.photoURL || undefined,
+      idToken,
+    };
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleAuthProvider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Consumes any pending `signInWithRedirect` result from Firebase Auth on application startup.
+ */
+export async function consumeGoogleRedirectResult(): Promise<GoogleOAuthUserPayload | null> {
+  try {
+    const credential = await getRedirectResult(auth);
+    if (!credential || !credential.user) return null;
+    const fbUser = credential.user;
+    const idToken = await fbUser.getIdToken();
+    const email = (fbUser.email || '').trim().toLowerCase();
+    const fullName =
+      (fbUser.displayName || '').trim() ||
+      (email ? email.split('@')[0] : 'Google User');
+
+    return {
+      uid: fbUser.uid,
+      email,
+      fullName,
+      photoUrl: fbUser.photoURL || undefined,
+      idToken,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function signOutFirebaseSession(): Promise<void> {

@@ -9,6 +9,7 @@ export interface SaasUser {
   username: string;
   email: string;
   mobile: string;
+  nationalId?: string;
   password: string;
   bio?: string;
   photoUrl?: string;
@@ -90,6 +91,7 @@ export interface SupportTicket {
   userFullName: string;
   userEmail: string;
   userMobile: string;
+  userNationalId?: string;
   title: string;
   department: TicketDepartment;
   priority: TicketPriority;
@@ -737,6 +739,7 @@ export function registerCustomerAccount(
     username: string;
     email: string;
     mobile: string;
+    nationalId?: string;
     password: string;
     confirmPassword: string;
   }
@@ -751,6 +754,7 @@ export function registerCustomerAccount(
   const username = input.username.trim().toLowerCase();
   const email = input.email.trim().toLowerCase();
   const mobile = input.mobile.trim();
+  const nationalId = (input.nationalId || '').trim();
   const password = input.password;
 
   if (!fullName || !username || !email || !mobile || !password) {
@@ -769,7 +773,7 @@ export function registerCustomerAccount(
     };
   }
 
-  if (!email.includes('@') || !email.includes('.')) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return {
       success: false,
       errorFa: 'لطفاً یک آدرس ایمیل معتبر وارد کنید.',
@@ -777,11 +781,27 @@ export function registerCustomerAccount(
     };
   }
 
-  if (password.length < 4) {
+  if (!/^09\d{9}$/.test(mobile)) {
     return {
       success: false,
-      errorFa: 'رمز عبور باید حداقل ۴ کاراکتر باشد.',
-      errorEn: 'Password must be at least 4 characters long.',
+      errorFa: 'شماره موبایل الزامی است و باید ۱۱ رقم عددی با پیش‌شماره 09 باشد.',
+      errorEn: 'Mobile number must be 11 numeric digits starting with 09.',
+    };
+  }
+
+  if (nationalId && !/^\d{10}$/.test(nationalId)) {
+    return {
+      success: false,
+      errorFa: 'کد ملی باید دقیقاً ۱۰ رقم عددی باشد.',
+      errorEn: 'National ID must be exactly 10 numeric digits.',
+    };
+  }
+
+  if (password.length < 8) {
+    return {
+      success: false,
+      errorFa: 'رمز عبور باید حداقل ۸ کاراکتر باشد.',
+      errorEn: 'Password must be at least 8 characters long.',
     };
   }
 
@@ -815,6 +835,7 @@ export function registerCustomerAccount(
     username,
     email,
     mobile,
+    nationalId: nationalId || undefined,
     password,
     bio: '',
     tokens: 10,

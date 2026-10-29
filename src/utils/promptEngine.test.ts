@@ -122,12 +122,14 @@ test('SaaS Customer registration grants 10 tokens and 7 validity days and logs n
     username: 'mehdi_h',
     email: 'mehdi@example.com',
     mobile: '09121112233',
-    password: 'secret',
-    confirmPassword: 'secret',
+    nationalId: '0012345678',
+    password: 'secret1234',
+    confirmPassword: 'secret1234',
   });
   assert.equal(regRes.success, true);
   assert.equal(regRes.newUser?.tokens, 10);
   assert.equal(regRes.newUser?.remainingDays, 7);
+  assert.equal(regRes.newUser?.nationalId, '0012345678');
   assert.equal(regRes.updatedDb?.notifications[0].targetEmail, 'nextron.team@gmail.com');
 });
 
@@ -408,8 +410,9 @@ test('Strict Authentication enforces case-insensitive uniqueness on username and
     username: 'new_unique_id',
     email: 'ALI.REZAEI.DEV@gmail.com',
     mobile: '09129998877',
-    password: '1234',
-    confirmPassword: '1234',
+    nationalId: '0012345678',
+    password: '12345678',
+    confirmPassword: '12345678',
   });
   assert.equal(regDupEmail.success, false);
   assert.ok(regDupEmail.errorFa?.includes('ایمیل'));
@@ -1007,5 +1010,114 @@ test('Production database has zero mock users/orders/tickets, provisions Google 
   assert.equal(liveDb.getState().articles.length, initialArticlesCount - 1);
 });
 
+test('Strict Zod Validation (Phone 11 digits ^09\\d{9}$, National ID 10 digits ^\\d{10}$, Email, Password >= 8 chars) & Technical SEO Keywords', async () => {
+  const {
+    validateRegistrationPayload,
+    validateSupportTicketPayload,
+    PHONE_REGEX,
+    NATIONAL_ID_REGEX,
+  } = await import('./validationSchemas');
+  const {
+    resolveRouteSeoMetadata,
+    PROMPTRON_CORE_SEO_KEYWORDS,
+    PROMPTRON_LOGO_PATH,
+  } = await import('../components/SeoHead');
 
+  // 1. Phone & National ID Regex checks
+  assert.equal(PHONE_REGEX.test('09123456789'), true);
+  assert.equal(PHONE_REGEX.test('0912345678'), false); // 10 digits
+  assert.equal(PHONE_REGEX.test('91234567890'), false); // doesn't start with 09
+  assert.equal(NATIONAL_ID_REGEX.test('0012345678'), true);
+  assert.equal(NATIONAL_ID_REGEX.test('12345'), false); // 5 digits
+  assert.equal(NATIONAL_ID_REGEX.test('001234567A'), false); // non-numeric
 
+  // 2. Registration Validation (valid vs invalid)
+  const validReg = validateRegistrationPayload({
+    fullName: 'امیرحسین مرادی',
+    username: 'amir_architect',
+    email: 'amir.architect@gmail.com',
+    mobile: '09123456789',
+    nationalId: '0012345678',
+    password: 'password1234',
+    confirmPassword: 'password1234',
+  });
+  assert.equal(validReg.success, true);
+
+  const invalidShortPass = validateRegistrationPayload({
+    fullName: 'امیرحسین مرادی',
+    username: 'amir_architect',
+    email: 'amir.architect@gmail.com',
+    mobile: '09123456789',
+    nationalId: '0012345678',
+    password: 'short',
+    confirmPassword: 'short',
+  });
+  assert.equal(invalidShortPass.success, false);
+  assert.ok(invalidShortPass.fieldErrors?.password);
+
+  const invalidNationalId = validateRegistrationPayload({
+    fullName: 'امیرحسین مرادی',
+    username: 'amir_architect',
+    email: 'amir.architect@gmail.com',
+    mobile: '09123456789',
+    nationalId: '123',
+    password: 'password1234',
+    confirmPassword: 'password1234',
+  });
+  assert.equal(invalidNationalId.success, false);
+  assert.ok(invalidNationalId.fieldErrors?.nationalId);
+
+  // 3. Support Ticket Validation
+  const validTicket = validateSupportTicketPayload({
+    title: 'سوال درباره فعال‌سازی اشتراک',
+    department: 'billing',
+    priority: 'normal',
+    mobile: '09123456789',
+    nationalId: '0012345678',
+    email: 'customer@gmail.com',
+    messageText: 'سلام، فیش واریزی خود را ارسال کردم، لطفا بررسی بفرمایید.',
+  });
+  assert.equal(validTicket.success, true);
+
+  const invalidTicketPhone = validateSupportTicketPayload({
+    title: 'سوال درباره فعال‌سازی اشتراک',
+    department: 'billing',
+    priority: 'normal',
+    mobile: '12345',
+    nationalId: '999',
+    email: 'not-an-email',
+    messageText: 'تست',
+  });
+  assert.equal(invalidTicketPhone.success, false);
+  assert.ok(invalidTicketPhone.fieldErrors?.mobile);
+  assert.ok(invalidTicketPhone.fieldErrors?.nationalId);
+  assert.ok(invalidTicketPhone.fieldErrors?.email);
+
+  // 4. Technical SEO & Brand Logo verification
+  assert.equal(PROMPTRON_LOGO_PATH, '/assets/aistudio/logo_6bea8b2b.jpg');
+  for (const kw of [
+    'promptron',
+    'پرامت',
+    'پرامت نویسی',
+    'ساخت پرامت',
+    'مهندسی پرامت',
+    'هوش مصنوعی',
+    'ایجنت',
+    'ai',
+  ]) {
+    assert.ok(
+      PROMPTRON_CORE_SEO_KEYWORDS.includes(kw),
+      `Missing target keyword: ${kw}`
+    );
+  }
+
+  const studioSeo = resolveRouteSeoMetadata({
+    activeView: 'studio',
+    uiLang: 'fa',
+  });
+  assert.ok(studioSeo.title.includes('Promptron'));
+  assert.ok(studioSeo.keywords.includes('پرامت نویسی'));
+  assert.ok(studioSeo.keywords.includes('ساخت پرامت'));
+  assert.ok(studioSeo.keywords.includes('مهندسی پرامت'));
+  assert.equal(studioSeo.canonicalUrl, 'https://promptron.ir/');
+});

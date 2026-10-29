@@ -161,20 +161,21 @@ export const Header: React.FC<HeaderProps> = ({
               setMobileDrawerOpen(false);
               onSelectView('studio');
             }}
-            className="flex items-center gap-2 group focus:outline-none cursor-pointer shrink-0"
+            className="flex items-center gap-2.5 group focus:outline-none cursor-pointer shrink-0"
           >
-            <div
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 flex items-center justify-center p-1.5 group-hover:border-[#1A73E8] transition-colors"
-              aria-hidden="true"
-            >
-              <div className="grid grid-cols-2 gap-1">
-                <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#4285F4]" />
-                <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#EA4335]" />
-                <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#FBBC04]" />
-                <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-[#34A853]" />
-              </div>
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white dark:bg-gray-800 border border-[#CBD5E1] dark:border-gray-700 flex items-center justify-center p-1 group-hover:border-[#0F172A] dark:group-hover:border-white transition-colors overflow-hidden shadow-2xs">
+              <img
+                src="/assets/aistudio/logo_6bea8b2b.jpg"
+                alt="Promptron Logo"
+                width={32}
+                height={32}
+                loading="eager"
+                decoding="async"
+                data-testid="header-brand-logo"
+                className="w-full h-full object-contain dark:invert"
+              />
             </div>
-            <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-[#1F1F1F] dark:text-white whitespace-nowrap shrink-0">
+            <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-[#0F172A] dark:text-white whitespace-nowrap shrink-0">
               Promptron
             </span>
           </button>
@@ -183,7 +184,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Zone 2 (Center, Desktop >= md): Primary Public Links + "تیم ما" external link */}
         <nav
           aria-label={isFa ? 'ناوبری اصلی' : 'Primary Navigation'}
-          className="hidden md:flex items-center gap-2 lg:gap-4"
+          className="hidden md:flex items-center gap-2 lg:gap-3"
         >
           {publicNavItems.map((item) => {
             const isActive = activeView === item.id;
@@ -192,10 +193,10 @@ export const Header: React.FC<HeaderProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectView(item.id)}
-                className={`relative py-1.5 px-3.5 rounded-xl text-xs lg:text-sm font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative py-1.5 px-3.5 rounded-xl text-xs lg:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
-                    ? 'text-[#1A73E8] dark:text-blue-400 bg-[#E8F0FE]/70 dark:bg-blue-950/60'
-                    : 'text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white hover:bg-[#F8FAFD] dark:hover:bg-gray-800'
+                    ? 'bg-[#0F172A] text-white dark:bg-white dark:text-[#0F172A] shadow-2xs'
+                    : 'text-[#5F6368] dark:text-gray-300 hover:text-[#0F172A] dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-gray-800'
                 }`}
               >
                 <span>{isFa ? item.labelFa : item.labelEn}</span>

@@ -33,23 +33,27 @@ export const Footer: React.FC<FooterProps> = ({
           {/* Column 1: Brand & Contact */}
           <div className="space-y-3.5">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 flex items-center justify-center p-1.5">
-                <div className="grid grid-cols-2 gap-1">
-                  <span className="w-2 h-2 rounded-full bg-[#4285F4]" />
-                  <span className="w-2 h-2 rounded-full bg-[#EA4335]" />
-                  <span className="w-2 h-2 rounded-full bg-[#FBBC04]" />
-                  <span className="w-2 h-2 rounded-full bg-[#34A853]" />
-                </div>
+              <div className="w-9 h-9 rounded-xl bg-white dark:bg-gray-800 border border-[#CBD5E1] dark:border-gray-700 flex items-center justify-center p-1 overflow-hidden shadow-2xs">
+                <img
+                  src="/assets/aistudio/logo_6bea8b2b.jpg"
+                  alt="Promptron Logo"
+                  width={32}
+                  height={32}
+                  loading="lazy"
+                  decoding="async"
+                  data-testid="footer-brand-logo"
+                  className="w-full h-full object-contain dark:invert"
+                />
               </div>
-              <span className="font-display text-lg font-bold text-[#1F1F1F] dark:text-white">
+              <span className="font-display text-lg font-bold text-[#0F172A] dark:text-white">
                 Promptron
               </span>
             </div>
 
             <p className="text-xs leading-relaxed text-[#5F6368] dark:text-gray-400">
               {isFa
-                ? 'پلتفرم تخصصی طراحی و مهندسی پرامپت برای تعامل دقیق، سریع و کم‌هزینه با مدل‌های هوش مصنوعی.'
-                : 'Specialized prompt engineering platform for accurate, fast, and token-efficient interaction with AI models.'}
+                ? 'پلتفرم تخصصی ساخت پرامت، پرامت نویسی و مهندسی پرامت برای ایجنت و مدل‌های هوش مصنوعی (ai).'
+                : 'Specialized AI prompt engineering and multi-agent prompt studio for accurate, token-efficient workflows.'}
             </p>
 
             <div>

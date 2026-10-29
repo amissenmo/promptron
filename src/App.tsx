@@ -69,26 +69,66 @@ import { PromptOutputCard } from './components/PromptOutputCard';
 import { TripleModelShowcase } from './components/TripleModelShowcase';
 import { AuthModal } from './components/AuthModal';
 import { ApiSettingsModal } from './components/ApiSettingsModal';
-import {
-  LibraryView,
-  ConnectedAccountsView,
-} from './components/ConnectedAccountsModal';
-import {
-  PricingWalletView,
-  WalletHistoryItem,
-} from './components/TokenWalletModal';
-import {
-  UserDashboardView,
-  DashboardSubTab,
-} from './components/UserDashboardView';
-import { AdminPanelView, AdminModuleId } from './components/AdminPanelView';
+import type { WalletHistoryItem } from './components/TokenWalletModal';
+import type { DashboardSubTab } from './components/UserDashboardView';
+import type { AdminModuleId } from './components/AdminPanelView';
 import { Footer } from './components/Footer';
-import {
-  DedicatedContentPage,
-  DedicatedPageId,
-} from './components/DedicatedContentPage';
+import type { DedicatedPageId } from './components/DedicatedContentPage';
 import { InteractiveHeroBackground } from './components/InteractiveHeroBackground';
-import { BlogView } from './components/BlogView';
+import { SeoHead } from './components/SeoHead';
+import { consumeGoogleRedirectResult } from './lib/firebase';
+
+// Code-split secondary route views via React.lazy() for faster initial bundle load
+const BlogView = React.lazy(() =>
+  import('./components/BlogView').then((m) => ({ default: m.BlogView }))
+);
+const LibraryView = React.lazy(() =>
+  import('./components/ConnectedAccountsModal').then((m) => ({
+    default: m.LibraryView,
+  }))
+);
+const ConnectedAccountsView = React.lazy(() =>
+  import('./components/ConnectedAccountsModal').then((m) => ({
+    default: m.ConnectedAccountsView,
+  }))
+);
+const PricingWalletView = React.lazy(() =>
+  import('./components/TokenWalletModal').then((m) => ({
+    default: m.PricingWalletView,
+  }))
+);
+const UserDashboardView = React.lazy(() =>
+  import('./components/UserDashboardView').then((m) => ({
+    default: m.UserDashboardView,
+  }))
+);
+const AdminPanelView = React.lazy(() =>
+  import('./components/AdminPanelView').then((m) => ({
+    default: m.AdminPanelView,
+  }))
+);
+const DedicatedContentPage = React.lazy(() =>
+  import('./components/DedicatedContentPage').then((m) => ({
+    default: m.DedicatedContentPage,
+  }))
+);
+
+function RouteLoadingSkeleton() {
+  return (
+    <div
+      data-testid="route-loading-skeleton"
+      className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-4 animate-pulse"
+    >
+      <div className="h-8 w-56 rounded-2xl bg-gray-200 dark:bg-gray-800" />
+      <div className="h-4 w-80 max-w-full rounded-xl bg-gray-200/80 dark:bg-gray-800/80" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4">
+        <div className="h-40 rounded-3xl bg-gray-200/70 dark:bg-gray-800/70" />
+        <div className="h-40 rounded-3xl bg-gray-200/70 dark:bg-gray-800/70" />
+        <div className="h-40 rounded-3xl bg-gray-200/70 dark:bg-gray-800/70" />
+      </div>
+    </div>
+  );
+}
 
 const INITIAL_FA_SAMPLE =
   'فرمول اکسل محاسبه سود و زیان ماهانه به همراه نمودار';
@@ -277,6 +317,29 @@ export default function App() {
 
   useEffect(() => {
     syncLiveBackendDatabase();
+    consumeGoogleRedirectResult()
+      .then(async (googleProfile) => {
+        if (!googleProfile?.email) return;
+        const res = await fetch('/api/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(googleProfile),
+        });
+        const data = await res.json();
+        if (res.ok && data?.success && data?.user) {
+          if (data.state) updateDb(data.state);
+          if (data.user.role === 'admin') {
+            setIsAdminLoggedIn(true);
+            setCurrentUserId(null);
+            setActiveView('admin');
+          } else {
+            setIsAdminLoggedIn(false);
+            setCurrentUserId(data.user.id);
+            setActiveView('dashboard');
+          }
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const activeTokenBalance = currentUser ? currentUser.tokens : guestTokens;
@@ -1162,6 +1225,14 @@ export default function App() {
           : 'bg-[#F8FAFD] text-[#1F1F1F]'
       }`}
     >
+      {/* Dynamic Technical SEO Meta Tags, Canonical Links & Structured JSON-LD */}
+      <SeoHead
+        activeView={activeView}
+        uiLang={uiLang}
+        activeBlogSlug={activeBlogSlug}
+        articles={db.articles}
+      />
+
       {/* Clean Minimalist 3-Zone Top Header */}
       <Header
         uiLang={uiLang}
@@ -1686,6 +1757,7 @@ export default function App() {
               result={currentResult}
               selectedTargetAI={targetAI}
               uiLang={uiLang}
+              isGenerating={isGenerating}
               connectedPlatforms={connectedPlatforms}
               customWebhooks={customWebhooks}
               customApiKey={customApiKey}
@@ -1707,8 +1779,9 @@ export default function App() {
           </div>
         )}
 
-        {activeView === 'blog' && (
-          <BlogView
+        <React.Suspense fallback={<RouteLoadingSkeleton />}>
+          {activeView === 'blog' && (
+            <BlogView
             uiLang={uiLang}
             articles={db.articles || []}
             activeSlug={activeBlogSlug}
@@ -1898,6 +1971,9 @@ export default function App() {
               title,
               department,
               priority,
+              mobile,
+              nationalId,
+              email,
               messageText,
               attachmentDataUrl,
             }) => {
@@ -1910,6 +1986,9 @@ export default function App() {
                   title,
                   department,
                   priority,
+                  mobile,
+                  nationalId,
+                  email,
                   messageText,
                   attachmentDataUrl,
                 }),
@@ -1928,8 +2007,9 @@ export default function App() {
                 id: newTckId,
                 userId: currentUser.id,
                 userFullName: currentUser.fullName,
-                userEmail: currentUser.email,
-                userMobile: currentUser.mobile,
+                userEmail: email || currentUser.email,
+                userMobile: mobile || currentUser.mobile,
+                userNationalId: nationalId || currentUser.nationalId,
                 title,
                 department,
                 priority,
@@ -2374,19 +2454,20 @@ export default function App() {
             }}
           />
         )}
-        {(activeView === 'guide' ||
-          activeView === 'terms' ||
-          activeView === 'privacy' ||
-          activeView === 'faq') && (
-          <DedicatedContentPage
-            pageId={activeView as DedicatedPageId}
-            uiLang={uiLang}
-            adminEmail={db.settings.adminNotificationEmail}
-            onBackToStudio={() => navigateToView('studio')}
-            onNavigatePage={(page) => navigateToView(page)}
-            onGoToPricing={() => navigateToView('pricing')}
-          />
-        )}
+          {(activeView === 'guide' ||
+            activeView === 'terms' ||
+            activeView === 'privacy' ||
+            activeView === 'faq') && (
+            <DedicatedContentPage
+              pageId={activeView as DedicatedPageId}
+              uiLang={uiLang}
+              adminEmail={db.settings.adminNotificationEmail}
+              onBackToStudio={() => navigateToView('studio')}
+              onNavigatePage={(page) => navigateToView(page)}
+              onGoToPricing={() => navigateToView('pricing')}
+            />
+          )}
+        </React.Suspense>
       </main>
 
       {/* Clean SaaS Footer */}

@@ -26,6 +26,7 @@ interface PromptOutputCardProps {
   result: GeneratedPromptItem;
   selectedTargetAI?: TargetAIId;
   uiLang: 'fa' | 'en';
+  isGenerating?: boolean;
   connectedPlatforms: string[];
   customWebhooks: Record<string, string>;
   customApiKey: string;
@@ -37,6 +38,7 @@ export const PromptOutputCard: React.FC<PromptOutputCardProps> = ({
   result,
   selectedTargetAI,
   uiLang,
+  isGenerating = false,
   customWebhooks,
   customApiKey,
   onSavePromptWithTitle,
@@ -338,7 +340,17 @@ export const PromptOutputCard: React.FC<PromptOutputCardProps> = ({
                 : 'text-right font-[Vazirmatn]'
             }`}
           >
-            {isEditingText ? (
+            {isGenerating && !editableText.trim() ? (
+              <div
+                data-testid="prompt-generation-skeleton"
+                className="space-y-3 py-2 animate-pulse"
+              >
+                <div className="h-3.5 bg-slate-200 dark:bg-gray-700 rounded-full w-3/4" />
+                <div className="h-3.5 bg-slate-200 dark:bg-gray-700 rounded-full w-full" />
+                <div className="h-3.5 bg-slate-200 dark:bg-gray-700 rounded-full w-5/6" />
+                <div className="h-3.5 bg-slate-200 dark:bg-gray-700 rounded-full w-2/3" />
+              </div>
+            ) : isEditingText ? (
               <textarea
                 dir={promptDir}
                 rows={7}
@@ -350,7 +362,7 @@ export const PromptOutputCard: React.FC<PromptOutputCardProps> = ({
                 }`}
               />
             ) : (
-              <div className="text-sm sm:text-[15px] leading-relaxed text-[#1F1F1F] dark:text-gray-100 whitespace-pre-wrap select-all">
+              <div className="text-sm sm:text-[15px] leading-relaxed text-[#1F1F1F] dark:text-gray-100 whitespace-pre-wrap break-words select-all">
                 {editableText}
               </div>
             )}

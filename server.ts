@@ -28,6 +28,10 @@ import {
 } from './src/services/PromptGeneratorService.ts';
 import { globalPromptQueue } from './src/services/PromptQueueService.ts';
 import { liveDatabase } from './src/services/DatabaseService.ts';
+import {
+  validateRegistrationPayload,
+  validateSupportTicketPayload,
+} from './src/utils/validationSchemas.ts';
 
 dotenv.config();
 
@@ -172,21 +176,32 @@ async function startServer() {
   });
 
   app.post('/api/auth/register', (req, res) => {
+    const zodValidation = validateRegistrationPayload(req.body || {});
+    if (!zodValidation.success || !zodValidation.data) {
+      return res.status(400).json({
+        success: false,
+        errorFa: zodValidation.errorFa,
+        errorEn: zodValidation.errorEn,
+        fieldErrors: zodValidation.fieldErrors,
+      });
+    }
     const {
-      fullName = '',
-      username = '',
-      email = '',
-      mobile = '',
-      password = '',
-      confirmPassword = '',
-    } = req.body || {};
+      fullName,
+      username,
+      email,
+      mobile,
+      nationalId,
+      password,
+      confirmPassword,
+    } = zodValidation.data;
     const result = liveDatabase.registerCustomer({
-      fullName: String(fullName),
-      username: String(username),
-      email: String(email),
-      mobile: String(mobile),
-      password: String(password),
-      confirmPassword: String(confirmPassword),
+      fullName,
+      username,
+      email,
+      mobile,
+      nationalId,
+      password,
+      confirmPassword,
     });
     if (!result.success) {
       return res.status(400).json(result);
@@ -280,21 +295,45 @@ async function startServer() {
       title = '',
       department = 'technical',
       priority = 'normal',
+      mobile = '',
+      nationalId = '',
+      email = '',
       messageText = '',
       attachmentDataUrl,
     } = req.body || {};
-    if (!userId || !title.trim() || !messageText.trim()) {
+    if (!userId) {
       return res.status(400).json({
         success: false,
-        errorFa: 'عنوان و متن پیام تیکت الزامی است.',
+        errorFa: 'شناسه کاربر الزامی است.',
+        errorEn: 'User ID is required.',
+      });
+    }
+    const zodTicket = validateSupportTicketPayload({
+      title: String(title),
+      department,
+      priority,
+      mobile: String(mobile),
+      nationalId: String(nationalId),
+      email: String(email),
+      messageText: String(messageText),
+    });
+    if (!zodTicket.success || !zodTicket.data) {
+      return res.status(400).json({
+        success: false,
+        errorFa: zodTicket.errorFa,
+        errorEn: zodTicket.errorEn,
+        fieldErrors: zodTicket.fieldErrors,
       });
     }
     const result = liveDatabase.createSupportTicket({
       userId: String(userId),
-      title: String(title),
-      department,
-      priority,
-      messageText: String(messageText),
+      title: zodTicket.data.title,
+      department: zodTicket.data.department,
+      priority: zodTicket.data.priority,
+      mobile: zodTicket.data.mobile,
+      nationalId: zodTicket.data.nationalId,
+      email: zodTicket.data.email,
+      messageText: zodTicket.data.messageText,
       attachmentDataUrl,
     });
     return res.json({
@@ -690,6 +729,7 @@ async function startServer() {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
 
     const writeSse = (event: string, payload: unknown) => {
       res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);

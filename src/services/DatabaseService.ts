@@ -429,6 +429,7 @@ export class PersistentDatabaseService {
     username: string;
     email: string;
     mobile: string;
+    nationalId?: string;
     password: string;
     confirmPassword: string;
   }) {
@@ -607,6 +608,9 @@ export class PersistentDatabaseService {
     department: TicketDepartment;
     priority: TicketPriority;
     messageText: string;
+    mobile?: string;
+    nationalId?: string;
+    email?: string;
     attachmentDataUrl?: string;
   }) {
     const user = this.store.db.users.find((u) => u.id === input.userId);
@@ -617,8 +621,9 @@ export class PersistentDatabaseService {
       id: newTckId,
       userId: input.userId,
       userFullName: user?.fullName || 'کاربر پرامپترون',
-      userEmail: user?.email || '',
-      userMobile: user?.mobile || '',
+      userEmail: input.email?.trim() || user?.email || '',
+      userMobile: input.mobile?.trim() || user?.mobile || '',
+      userNationalId: input.nationalId?.trim() || user?.nationalId || undefined,
       title: input.title.trim(),
       department: input.department,
       priority: input.priority,
