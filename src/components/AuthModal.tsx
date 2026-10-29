@@ -1,6 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
+import {
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
+  browserPopupRedirectResolver,
+} from 'firebase/auth';
 import {
   X,
   Lock,
@@ -12,6 +18,7 @@ import {
   AlertCircle,
   KeyRound,
   Loader2,
+  Info,
 } from 'lucide-react';
 import {
   SaasDatabaseState,
@@ -20,9 +27,14 @@ import {
   registerCustomerAccount,
 } from '../utils/saasStore';
 import {
-  authenticateWithGoogleOAuth,
+  auth,
+  googleAuthProvider,
   extractFirebaseAuthError,
   isUserCancelledAuthError,
+  isUnauthorizedDomainAuthError,
+  getFriendlyAuthMaintenanceToast,
+  shouldFallbackToRedirect,
+  isRestrictedInAppBrowser,
   syncUserToFirestore,
 } from '../lib/firebase';
 import {
@@ -84,10 +96,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toastNotice, setToastNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const resetMessages = React.useCallback(() => {
+  const resetMessages = useCallback(() => {
     setErrorMsg(null);
+    setToastNotice(null);
     setRecoveryMessage(null);
     setLoginSubmitted(false);
     setGoogleLoading(false);
@@ -95,9 +109,103 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   }, []);
 
   // Automatically clear any stale error banner or loading state whenever the modal opens or closes
-  React.useEffect(() => {
+  useEffect(() => {
     resetMessages();
   }, [isOpen, resetMessages]);
+
+  // Auto-dismiss friendly toast notifications after 6 seconds
+  useEffect(() => {
+    if (!toastNotice) return;
+    const timer = window.setTimeout(() => {
+      setToastNotice(null);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [toastNotice]);
+
+  const completeBackendGoogleProvisioning = useCallback(
+    async (payload: {
+      uid: string;
+      email: string;
+      fullName: string;
+      photoUrl?: string;
+      idToken?: string;
+    }) => {
+      const response = await fetch('/api/auth/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success || !data.user) {
+        throw new Error(
+          (isFa ? data.errorFa : data.errorEn) || 'Google authentication failed'
+        );
+      }
+      await syncUserToFirestore(data.user);
+      if (data.isNewUser) {
+        onRegisterSuccess(data.state || data.updatedDb, data.user);
+      } else {
+        onLoginSuccess(data.user, data.state || data.updatedDb);
+      }
+      onClose();
+    },
+    [isFa, onClose, onLoginSuccess, onRegisterSuccess]
+  );
+
+  // Handle OAuth Redirect return state (`getRedirectResult`) when returning from mobile/in-app redirect flow
+  useEffect(() => {
+    let isMounted = true;
+    const checkRedirectResult = async () => {
+      try {
+        const credential = await getRedirectResult(
+          auth,
+          browserPopupRedirectResolver
+        );
+        if (!isMounted || !credential || !credential.user) return;
+
+        setGoogleLoading(true);
+        const fbUser = credential.user;
+        const idToken = await fbUser.getIdToken();
+        const email = (fbUser.email || '').trim().toLowerCase();
+        const fullName =
+          (fbUser.displayName || '').trim() ||
+          (email ? email.split('@')[0] : 'Google User');
+
+        await completeBackendGoogleProvisioning({
+          uid: fbUser.uid,
+          email,
+          fullName,
+          photoUrl: fbUser.photoURL || undefined,
+          idToken,
+        });
+      } catch (redirectErr) {
+        if (!isMounted) return;
+        const details = extractFirebaseAuthError(redirectErr);
+        if (isUserCancelledAuthError(details.code)) {
+          setErrorMsg(null);
+          return;
+        }
+        if (isUnauthorizedDomainAuthError(details.code)) {
+          setErrorMsg(null);
+          setToastNotice(getFriendlyAuthMaintenanceToast(uiLang));
+          return;
+        }
+        console.warn(
+          '[Promptron AuthModal] getRedirectResult warning:',
+          details
+        );
+      } finally {
+        if (isMounted) {
+          setGoogleLoading(false);
+        }
+      }
+    };
+
+    checkRedirectResult();
+    return () => {
+      isMounted = false;
+    };
+  }, [completeBackendGoogleProvisioning, uiLang]);
 
   if (!isOpen) return null;
 
@@ -180,106 +288,130 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const completeBackendGoogleProvisioning = async (payload: {
-    uid: string;
-    email: string;
-    fullName: string;
-    photoUrl?: string;
-  }) => {
-    const response = await fetch('/api/auth/google', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await response.json();
-    if (!response.ok || !data.success || !data.user) {
-      throw new Error(
-        (isFa ? data.errorFa : data.errorEn) || 'Google authentication failed'
-      );
-    }
-    await syncUserToFirestore(data.user);
-    if (data.isNewUser) {
-      onRegisterSuccess(data.state || data.updatedDb, data.user);
-    } else {
-      onLoginSuccess(data.user, data.state || data.updatedDb);
-    }
-    onClose();
-  };
-
   /**
-   * Exclusively uses Firebase Auth native `signInWithPopup` with automatic fallback to `signInWithRedirect`.
-   * Resets UI error state cleanly if the user closes the popup (`auth/popup-closed-by-user`).
+   * Bulletproof Firebase Google OAuth handler:
+   * 1. Attempts `signInWithPopup` first (or `signInWithRedirect` directly in known restricted mobile webviews).
+   * 2. If `auth/unauthorized-domain` is thrown, captures it gracefully and shows a friendly toast notification
+   *    ("Login system is currently undergoing maintenance. Please try again in a few minutes.") without breaking form layout.
+   * 3. If `signInWithPopup` fails with popup-blocked or environment-specific errors, automatically falls back to `signInWithRedirect`.
    */
   const handleGoogleOAuthClick = async () => {
     resetMessages();
     setGoogleLoading(true);
+
+    // Proactively use redirect in mobile in-app browsers that block popups entirely
+    if (isRestrictedInAppBrowser()) {
+      try {
+        await signInWithRedirect(
+          auth,
+          googleAuthProvider,
+          browserPopupRedirectResolver
+        );
+        return;
+      } catch (redirectErr) {
+        const redirectDetails = extractFirebaseAuthError(redirectErr);
+        setGoogleLoading(false);
+        if (isUnauthorizedDomainAuthError(redirectDetails.code)) {
+          setToastNotice(getFriendlyAuthMaintenanceToast(uiLang));
+          return;
+        }
+        setErrorMsg(
+          isFa
+            ? 'امکان انتقال به درگاه ورود گوگل در این مرورگر وجود ندارد. لطفاً با نام کاربری وارد شوید.'
+            : 'Unable to redirect to Google sign-in in this browser. Please sign in with credentials.'
+        );
+        return;
+      }
+    }
+
     try {
-      const authResult = await authenticateWithGoogleOAuth();
+      const credential = await signInWithPopup(
+        auth,
+        googleAuthProvider,
+        browserPopupRedirectResolver
+      );
+      const fbUser = credential.user;
+      const idToken = await fbUser.getIdToken();
+      const email = (fbUser.email || '').trim().toLowerCase();
+      const fullName =
+        (fbUser.displayName || '').trim() ||
+        (email ? email.split('@')[0] : 'Google User');
 
-      if (authResult.status === 'authenticated' && authResult.user) {
-        await completeBackendGoogleProvisioning(authResult.user);
-        return;
-      }
+      await completeBackendGoogleProvisioning({
+        uid: fbUser.uid,
+        email,
+        fullName,
+        photoUrl: fbUser.photoURL || undefined,
+        idToken,
+      });
+    } catch (popupErr) {
+      const details = extractFirebaseAuthError(popupErr);
 
-      if (authResult.status === 'cancelled' || authResult.status === 'redirecting') {
-        // User closed the popup or browser is redirecting: keep UI state completely clean (no red error banner)
-        setErrorMsg(null);
-        return;
-      }
-
-      if (authResult.status === 'error') {
-        const code = authResult.errorCode || 'auth/unknown';
-        if (isUserCancelledAuthError(code)) {
-          setErrorMsg(null);
-          return;
-        }
-
-        console.warn('[Promptron AuthModal] Google OAuth warning:', {
-          code,
-          message: authResult.errorMessage,
-        });
-
-        if (code === 'auth/unauthorized-domain') {
-          const host =
-            typeof window !== 'undefined' ? window.location.hostname : '';
-          setErrorMsg(
-            isFa
-              ? `دامنه فعلی (${host}) در کنسول Firebase بخش Authorized Domains ثبت نشده است. لطفاً دامنه را در Firebase Authentication مجاز کنید یا با نام کاربری وارد شوید.`
-              : `Current domain (${host}) is not listed in Firebase Authorized Domains (auth/unauthorized-domain).`
-          );
-          return;
-        }
-
-        if (code === 'auth/network-request-failed') {
-          setErrorMsg(
-            isFa
-              ? 'ارتباط شبکه با سرویس احراز هویت گوگل برقرار نشد (auth/network-request-failed). لطفاً اتصال اینترنت خود را بررسی کنید.'
-              : 'Network connection to Google Authentication failed (auth/network-request-failed). Please check your connection.'
-          );
-          return;
-        }
-
-        setErrorMsg(
-          isFa
-            ? `خطا در ارتباط با سرویس احراز هویت گوگل (${code}). لطفاً مجدداً تلاش کنید.`
-            : `Google authentication error (${code}). Please try again.`
-        );
-      }
-    } catch (err) {
-      const details = extractFirebaseAuthError(err);
+      // 1. User closed or cancelled the popup window -> keep UI state completely clean
       if (isUserCancelledAuthError(details.code)) {
-        setErrorMsg(null);
-      } else {
-        console.warn(
-          '[Promptron AuthModal] Unexpected issue in handleGoogleOAuthClick:',
-          details
+        console.info(
+          `[Promptron AuthModal] Google sign-in popup closed by user (${details.code}).`
         );
+        setErrorMsg(null);
+        return;
+      }
+
+      // 2. Unregistered domain (`auth/unauthorized-domain`) -> show friendly toast notification instead of red inline block
+      if (isUnauthorizedDomainAuthError(details.code)) {
+        console.warn(
+          '[Promptron AuthModal] Domain not registered in Firebase Console (auth/unauthorized-domain). Showing maintenance toast.'
+        );
+        setErrorMsg(null);
+        setToastNotice(getFriendlyAuthMaintenanceToast(uiLang));
+        return;
+      }
+
+      // 3. Popup blocked or unsupported environment -> automatically fall back to `signInWithRedirect`
+      if (shouldFallbackToRedirect(details.code)) {
+        try {
+          console.info(
+            `[Promptron AuthModal] Popup blocked or unsupported (${details.code}). Falling back to signInWithRedirect...`
+          );
+          await signInWithRedirect(
+            auth,
+            googleAuthProvider,
+            browserPopupRedirectResolver
+          );
+          return;
+        } catch (redirectErr) {
+          const redirectDetails = extractFirebaseAuthError(redirectErr);
+          if (isUnauthorizedDomainAuthError(redirectDetails.code)) {
+            setErrorMsg(null);
+            setToastNotice(getFriendlyAuthMaintenanceToast(uiLang));
+            return;
+          }
+          if (!isUserCancelledAuthError(redirectDetails.code)) {
+            setErrorMsg(
+              isFa
+                ? 'امکان باز کردن پنجره یا انتقال به درگاه گوگل وجود ندارد. لطفاً با نام کاربری وارد شوید.'
+                : 'Unable to complete Google sign-in redirect. Please sign in with credentials.'
+            );
+          }
+          return;
+        }
+      }
+
+      // 4. Other network or unexpected auth error
+      if (details.code === 'auth/network-request-failed') {
         setErrorMsg(
           isFa
-            ? `خطا در ورود با حساب گوگل (${details.code}). لطفاً مجدداً تلاش کنید.`
-            : `Failed to sign in with Google (${details.code}). Please try again.`
+            ? 'ارتباط شبکه با سرویس احراز هویت گوگل برقرار نشد. لطفاً اتصال اینترنت خود را بررسی کنید.'
+            : 'Network connection to Google Authentication failed. Please check your internet connection.'
         );
+        return;
       }
+
+      console.warn('[Promptron AuthModal] Google OAuth warning:', details);
+      setErrorMsg(
+        isFa
+          ? 'خطا در ارتباط با سرویس احراز هویت گوگل. لطفاً چند لحظه دیگر مجدداً تلاش کنید.'
+          : 'Google authentication is temporarily unavailable. Please try again shortly.'
+      );
     } finally {
       setGoogleLoading(false);
     }
@@ -365,6 +497,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         isFa ? 'ورود و ثبت‌نام حساب کاربری' : 'Account Login and Registration'
       }
     >
+      {/* Floating Toast Notification for Graceful OAuth Maintenance / Domain Status */}
+      {toastNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="oauth-maintenance-toast"
+          className="fixed top-5 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-60 max-w-md w-full bg-[#0F172A] dark:bg-gray-800 text-white border border-slate-700/80 rounded-2xl px-4 py-3 shadow-xl flex items-center justify-between gap-3 transition-all"
+        >
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium leading-relaxed">
+            <Info className="w-4 h-4 text-sky-400 shrink-0" />
+            <span>{toastNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToastNotice(null)}
+            aria-label={isFa ? 'بستن اعلان' : 'Dismiss notification'}
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 sm:p-8 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow relative my-auto">
         <button
           type="button"

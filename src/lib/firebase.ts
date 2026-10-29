@@ -203,6 +203,24 @@ export function isUserCancelledAuthError(code: string): boolean {
 }
 
 /**
+ * Returns true if the Firebase error code indicates an unregistered domain (`auth/unauthorized-domain`).
+ */
+export function isUnauthorizedDomainAuthError(code: string): boolean {
+  return code === 'auth/unauthorized-domain';
+}
+
+/**
+ * Returns a friendly, non-technical maintenance toast message when `auth/unauthorized-domain` occurs.
+ */
+export function getFriendlyAuthMaintenanceToast(
+  uiLang: 'fa' | 'en' = 'en'
+): string {
+  return uiLang === 'fa'
+    ? 'سامانه ورود در حال حاضر در حال بروزرسانی است. لطفا چند دقیقه دیگر مجددا تلاش کنید.'
+    : 'Login system is currently undergoing maintenance. Please try again in a few minutes.';
+}
+
+/**
  * Returns true if the Firebase error code indicates popup authentication is blocked or unsupported
  * and should automatically fall back to `signInWithRedirect`.
  */

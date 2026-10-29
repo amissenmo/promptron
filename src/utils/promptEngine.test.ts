@@ -1133,6 +1133,8 @@ test('Zero-Data-Loss Deployment & Google OAuth Error Resilience: Safe Migrations
   } = await import('../services/DatabaseService');
   const {
     isUserCancelledAuthError,
+    isUnauthorizedDomainAuthError,
+    getFriendlyAuthMaintenanceToast,
     shouldFallbackToRedirect,
     isRestrictedInAppBrowser,
     extractFirebaseAuthError,
@@ -1200,10 +1202,20 @@ test('Zero-Data-Loss Deployment & Google OAuth Error Resilience: Safe Migrations
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 
-  // 3. Verify Google OAuth error classification & redirect fallback rules
+  // 3. Verify Google OAuth error classification, friendly unauthorized-domain toast, & redirect fallback rules
   assert.equal(isUserCancelledAuthError('auth/popup-closed-by-user'), true);
   assert.equal(isUserCancelledAuthError('auth/cancelled-popup-request'), true);
   assert.equal(isUserCancelledAuthError('auth/unauthorized-domain'), false);
+
+  assert.equal(isUnauthorizedDomainAuthError('auth/unauthorized-domain'), true);
+  assert.equal(isUnauthorizedDomainAuthError('auth/popup-blocked'), false);
+  assert.equal(
+    getFriendlyAuthMaintenanceToast('en'),
+    'Login system is currently undergoing maintenance. Please try again in a few minutes.'
+  );
+  assert.ok(
+    getFriendlyAuthMaintenanceToast('fa').includes('در حال بروزرسانی')
+  );
 
   assert.equal(shouldFallbackToRedirect('auth/popup-blocked'), true);
   assert.equal(

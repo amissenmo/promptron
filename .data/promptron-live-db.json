@@ -209,6 +209,13 @@
       "totalUsed": 0,
       "createdAt": "2026-10-29T22:03:11.570Z",
       "updatedAt": "2026-10-29T22:03:11.570Z"
+    },
+    "cookie:fp-mvu5c9yh-pd3njddd": {
+      "key": "cookie:fp-mvu5c9yh-pd3njddd",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-10-29T23:00:18.671Z",
+      "updatedAt": "2026-10-29T23:00:18.671Z"
     }
   },
   "totalPromptsGenerated": 0,
@@ -217,5 +224,5 @@
     "001_init_core_tables_if_not_exists",
     "002_add_national_id_and_oauth_columns_safely"
   ],
-  "updatedAt": "2026-10-29T22:03:11.571Z"
+  "updatedAt": "2026-10-29T23:00:18.672Z"
 }
