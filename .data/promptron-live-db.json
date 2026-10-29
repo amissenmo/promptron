@@ -1,19 +1,7 @@
 {
+  "schemaVersion": 3,
   "db": {
-    "settings": {
-      "adminUsername": "amir",
-      "adminPassword": "1234",
-      "adminDisplayName": "امیرحسین مرادی (مدیر کل سیستم)",
-      "adminNotificationEmail": "nextron.team@gmail.com",
-      "notifyOnRegistration": true,
-      "notifyOnPaymentReceipt": true,
-      "notifyOnSupportTicket": true,
-      "bankCardNumber": "6219861973074643",
-      "bankAccountHolderFa": "امیرحسین مرادی",
-      "bankAccountHolderEn": "امیرحسین مرادی (Amirhossein Moradi)",
-      "bankNameFa": "بانک سامان",
-      "bankNameEn": "بانک سامان (Saman Bank)"
-    },
+    "users": [],
     "packages": [
       {
         "id": "pkg-basic",
@@ -83,7 +71,6 @@
         ]
       }
     ],
-    "users": [],
     "orders": [],
     "tickets": [],
     "notifications": [],
@@ -164,7 +151,21 @@
         "contentHtmlEn": "<h2>Turning Financial Goals into Copy-Ready Formulas</h2>\n<p>Using Model 2 (Interactive), Promptron asks targeted questions about your spreadsheet platform and chart requirements before synthesizing the final prompt.</p>",
         "comments": []
       }
-    ]
+    ],
+    "settings": {
+      "adminUsername": "amir",
+      "adminPassword": "1234",
+      "adminDisplayName": "امیرحسین مرادی (مدیر کل سیستم)",
+      "adminNotificationEmail": "nextron.team@gmail.com",
+      "notifyOnRegistration": true,
+      "notifyOnPaymentReceipt": true,
+      "notifyOnSupportTicket": true,
+      "bankCardNumber": "6219861973074643",
+      "bankAccountHolderFa": "امیرحسین مرادی",
+      "bankAccountHolderEn": "امیرحسین مرادی (Amirhossein Moradi)",
+      "bankNameFa": "بانک سامان",
+      "bankNameEn": "بانک سامان (Saman Bank)"
+    }
   },
   "guestQuotas": {
     "ip:37.19.196.15": {
@@ -201,9 +202,20 @@
       "totalUsed": 0,
       "createdAt": "2026-10-29T20:51:18.914Z",
       "updatedAt": "2026-10-29T20:51:18.914Z"
+    },
+    "cookie:fp-mvu3atl8-sjhmhlto": {
+      "key": "cookie:fp-mvu3atl8-sjhmhlto",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-10-29T22:03:11.570Z",
+      "updatedAt": "2026-10-29T22:03:11.570Z"
     }
   },
   "totalPromptsGenerated": 0,
   "totalTokensConsumed": 0,
-  "updatedAt": "2026-10-29T20:51:18.914Z"
+  "appliedMigrations": [
+    "001_init_core_tables_if_not_exists",
+    "002_add_national_id_and_oauth_columns_safely"
+  ],
+  "updatedAt": "2026-10-29T22:03:11.571Z"
 }

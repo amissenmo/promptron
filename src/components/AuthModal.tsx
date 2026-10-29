@@ -20,7 +20,9 @@ import {
   registerCustomerAccount,
 } from '../utils/saasStore';
 import {
-  signInWithGoogleOAuthPopup,
+  authenticateWithGoogleOAuth,
+  extractFirebaseAuthError,
+  isUserCancelledAuthError,
   syncUserToFirestore,
 } from '../lib/firebase';
 import {
@@ -84,13 +86,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  if (!isOpen) return null;
-
-  const resetMessages = () => {
+  const resetMessages = React.useCallback(() => {
     setErrorMsg(null);
     setRecoveryMessage(null);
     setLoginSubmitted(false);
-  };
+    setGoogleLoading(false);
+    setSubmitting(false);
+  }, []);
+
+  // Automatically clear any stale error banner or loading state whenever the modal opens or closes
+  React.useEffect(() => {
+    resetMessages();
+  }, [isOpen, resetMessages]);
+
+  if (!isOpen) return null;
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -198,27 +207,78 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   /**
-   * Exclusively uses Firebase Auth native `signInWithPopup` / `signInWithRedirect`.
-   * Never renders or caches a history of previously used emails in local UI state.
+   * Exclusively uses Firebase Auth native `signInWithPopup` with automatic fallback to `signInWithRedirect`.
+   * Resets UI error state cleanly if the user closes the popup (`auth/popup-closed-by-user`).
    */
   const handleGoogleOAuthClick = async () => {
     resetMessages();
     setGoogleLoading(true);
     try {
-      const oauthPayload = await signInWithGoogleOAuthPopup();
-      if (oauthPayload) {
-        await completeBackendGoogleProvisioning(oauthPayload);
+      const authResult = await authenticateWithGoogleOAuth();
+
+      if (authResult.status === 'authenticated' && authResult.user) {
+        await completeBackendGoogleProvisioning(authResult.user);
+        return;
       }
-    } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-      if (code !== 'auth/popup-closed-by-user') {
+
+      if (authResult.status === 'cancelled' || authResult.status === 'redirecting') {
+        // User closed the popup or browser is redirecting: keep UI state completely clean (no red error banner)
+        setErrorMsg(null);
+        return;
+      }
+
+      if (authResult.status === 'error') {
+        const code = authResult.errorCode || 'auth/unknown';
+        console.error('[Promptron AuthModal] Google OAuth error:', {
+          code,
+          message: authResult.errorMessage,
+        });
+
+        if (isUserCancelledAuthError(code)) {
+          setErrorMsg(null);
+          return;
+        }
+
+        if (code === 'auth/unauthorized-domain') {
+          const host =
+            typeof window !== 'undefined' ? window.location.hostname : '';
+          setErrorMsg(
+            isFa
+              ? `دامنه فعلی (${host}) در کنسول Firebase بخش Authorized Domains ثبت نشده است. لطفاً دامنه را در Firebase Authentication مجاز کنید یا با نام کاربری وارد شوید.`
+              : `Current domain (${host}) is not listed in Firebase Authorized Domains (auth/unauthorized-domain).`
+          );
+          return;
+        }
+
+        if (code === 'auth/network-request-failed') {
+          setErrorMsg(
+            isFa
+              ? 'ارتباط شبکه با سرویس احراز هویت گوگل برقرار نشد (auth/network-request-failed). لطفاً اتصال اینترنت خود را بررسی کنید.'
+              : 'Network connection to Google Authentication failed (auth/network-request-failed). Please check your connection.'
+          );
+          return;
+        }
+
         setErrorMsg(
           isFa
-            ? 'احراز هویت از طریق پنجره امن گوگل لغو شد یا با خطا مواجه گردید. لطفاً مجدداً تلاش کنید.'
-            : 'Google native authentication was cancelled or failed. Please try again.'
+            ? `خطا در ارتباط با سرویس احراز هویت گوگل (${code}). لطفاً مجدداً تلاش کنید.`
+            : `Google authentication error (${code}). Please try again.`
+        );
+      }
+    } catch (err) {
+      const details = extractFirebaseAuthError(err);
+      console.error(
+        '[Promptron AuthModal] Unexpected exception in handleGoogleOAuthClick:',
+        details,
+        err
+      );
+      if (isUserCancelledAuthError(details.code)) {
+        setErrorMsg(null);
+      } else {
+        setErrorMsg(
+          isFa
+            ? `خطا در ورود با حساب گوگل (${details.code}). لطفاً مجدداً تلاش کنید.`
+            : `Failed to sign in with Google (${details.code}). Please try again.`
         );
       }
     } finally {

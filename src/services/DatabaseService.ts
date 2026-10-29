@@ -44,94 +44,336 @@ export interface GuestQuotaRecord {
 }
 
 export interface PersistentServerStore {
+  schemaVersion: number;
   db: SaasDatabaseState;
   guestQuotas: Record<string, GuestQuotaRecord>;
   totalPromptsGenerated: number;
   totalTokensConsumed: number;
+  appliedMigrations: string[];
   updatedAt: string;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const DB_FILE_PATH = path.join(DATA_DIR, 'promptron-live-db.json');
+export const CURRENT_DB_SCHEMA_VERSION = 3;
+
+/**
+ * Idempotent, strictly non-destructive SQL migrations for PostgreSQL production deployments.
+ * NEVER uses DROP TABLE, TRUNCATE, or force-sync commands.
+ */
+export const SAFE_PRODUCTION_MIGRATIONS: ReadonlyArray<{
+  id: string;
+  description: string;
+  sql: string;
+}> = [
+  {
+    id: '001_init_core_tables_if_not_exists',
+    description:
+      'Create core tables (users, orders, support_tickets, blog_articles, platform_settings, guest_quotas) if they do not exist',
+    sql: `
+      CREATE TABLE IF NOT EXISTS users (
+        id VARCHAR(128) PRIMARY KEY,
+        role VARCHAR(32) NOT NULL DEFAULT 'customer',
+        full_name VARCHAR(255) NOT NULL,
+        username VARCHAR(128) NOT NULL UNIQUE,
+        email VARCHAR(255) NOT NULL UNIQUE,
+        mobile VARCHAR(32) NOT NULL DEFAULT '',
+        national_id VARCHAR(16) DEFAULT '',
+        tokens INTEGER NOT NULL DEFAULT 10,
+        status VARCHAR(32) NOT NULL DEFAULT 'active',
+        auth_provider VARCHAR(32) NOT NULL DEFAULT 'credentials',
+        created_at VARCHAR(64) NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS orders (
+        id VARCHAR(128) PRIMARY KEY,
+        user_id VARCHAR(128) NOT NULL,
+        package_id VARCHAR(128) NOT NULL,
+        amount_toman BIGINT NOT NULL,
+        status VARCHAR(32) NOT NULL DEFAULT 'pending',
+        created_at VARCHAR(64) NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS support_tickets (
+        id VARCHAR(128) PRIMARY KEY,
+        user_id VARCHAR(128) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        status VARCHAR(32) NOT NULL DEFAULT 'open',
+        created_at VARCHAR(64) NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS guest_quotas (
+        quota_key VARCHAR(255) PRIMARY KEY,
+        remaining_tokens INTEGER NOT NULL DEFAULT 10,
+        total_used INTEGER NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
+    `,
+  },
+  {
+    id: '002_add_national_id_and_oauth_columns_safely',
+    description:
+      'Non-destructively add national_id and photo_url columns to existing production tables',
+    sql: `
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS national_id VARCHAR(16) DEFAULT '';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_url TEXT DEFAULT '';
+      ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS user_national_id VARCHAR(16) DEFAULT '';
+    `,
+  },
+];
+
+const DESTRUCTIVE_DB_PATTERNS = [
+  /\bDROP\s+TABLE\b/i,
+  /\bDROP\s+DATABASE\b/i,
+  /\bDROP\s+SCHEMA\b/i,
+  /\bTRUNCATE\s+TABLE\b/i,
+  /\bTRUNCATE\b/i,
+  /sync\s*\(\s*\{\s*force\s*:\s*true\s*\}\s*\)/i,
+  /db:push\s+--force-reset/i,
+  /migrate\s+reset/i,
+];
+
+/**
+ * Audits SQL/ORM migration commands and blocks any destructive operation in production.
+ */
+export function assertSafeDatabaseMigration(
+  commandOrSql: string,
+  nodeEnv: string = process.env.NODE_ENV || 'development'
+): { safe: boolean; reason?: string } {
+  for (const pattern of DESTRUCTIVE_DB_PATTERNS) {
+    if (pattern.test(commandOrSql)) {
+      const reason = `Blocked destructive database operation matching ${pattern.toString()} in environment "${nodeEnv}".`;
+      if (
+        nodeEnv === 'production' ||
+        process.env.DB_ALLOW_DESTRUCTIVE_SYNC !== 'true'
+      ) {
+        throw new Error(reason);
+      }
+      return { safe: false, reason };
+    }
+  }
+  return { safe: true };
+}
+
+/**
+ * Merges loaded production database records with any newly introduced schema fields
+ * WITHOUT overwriting or resetting existing users, admin configurations, orders, or tickets.
+ */
+export function mergeNonDestructiveDatabaseState(
+  existingDb: Partial<SaasDatabaseState>
+): SaasDatabaseState {
+  const baseline = createProductionSaasDatabase();
+  const legacyUserIds = new Set(['usr-101', 'usr-102', 'usr-103']);
+  const legacyOrderIds = new Set(['ORD-2409', 'ORD-2385']);
+  const legacyTicketIds = new Set(['TCK-502', 'TCK-498']);
+  const legacyCommentIds = new Set(['cmt-1', 'cmt-2']);
+
+  const preservedUsers = Array.isArray(existingDb.users)
+    ? existingDb.users.filter((u) => u && u.id && !legacyUserIds.has(u.id))
+    : [];
+
+  const preservedOrders = Array.isArray(existingDb.orders)
+    ? existingDb.orders.filter((o) => o && o.id && !legacyOrderIds.has(o.id))
+    : [];
+
+  const preservedTickets = Array.isArray(existingDb.tickets)
+    ? existingDb.tickets.filter((t) => t && t.id && !legacyTicketIds.has(t.id))
+    : [];
+
+  const preservedArticles =
+    Array.isArray(existingDb.articles) && existingDb.articles.length > 0
+      ? existingDb.articles.map((a) => ({
+          ...a,
+          comments: Array.isArray(a.comments)
+            ? a.comments.filter(
+                (c) =>
+                  !legacyCommentIds.has(c.id) &&
+                  c.userFullName !== 'سارا محمدی'
+              )
+            : [],
+        }))
+      : baseline.articles;
+
+  const preservedPackages =
+    Array.isArray(existingDb.packages) && existingDb.packages.length > 0
+      ? existingDb.packages
+      : baseline.packages;
+
+  const preservedSettings: PlatformSettings = {
+    ...baseline.settings,
+    ...(existingDb.settings || {}),
+  };
+
+  return {
+    users: preservedUsers,
+    packages: preservedPackages,
+    orders: preservedOrders,
+    tickets: preservedTickets,
+    notifications: Array.isArray(existingDb.notifications)
+      ? existingDb.notifications
+      : baseline.notifications,
+    promptsByUser:
+      existingDb.promptsByUser && typeof existingDb.promptsByUser === 'object'
+        ? existingDb.promptsByUser
+        : {},
+    articles: preservedArticles,
+    settings: preservedSettings,
+  };
+}
+
+const DEFAULT_DATA_DIR = path.resolve(
+  process.cwd(),
+  process.env.PROMPTRON_DATA_DIR || '.data'
+);
 
 export class PersistentDatabaseService {
   private store: PersistentServerStore;
   private readonly persistToDisk: boolean;
+  private readonly dataDir: string;
+  private readonly dbFilePath: string;
+  private readonly dbBackupFilePath: string;
 
-  constructor(options?: { persistToDisk?: boolean }) {
+  constructor(options?: { persistToDisk?: boolean; dataDir?: string }) {
     this.persistToDisk = options?.persistToDisk ?? true;
+    this.dataDir = options?.dataDir
+      ? path.resolve(options.dataDir)
+      : DEFAULT_DATA_DIR;
+    this.dbFilePath = path.join(this.dataDir, 'promptron-live-db.json');
+    this.dbBackupFilePath = path.join(
+      this.dataDir,
+      'promptron-live-db.json.bak'
+    );
+    this.runSafeStartupMigrations();
     this.store = this.loadFromDisk();
+  }
+
+  /**
+   * Validates all startup migrations to ensure zero destructive SQL or ORM sync commands run.
+   */
+  private runSafeStartupMigrations(): void {
+    for (const migration of SAFE_PRODUCTION_MIGRATIONS) {
+      assertSafeDatabaseMigration(migration.sql);
+    }
+  }
+
+  private parseAndUpgradeStore(rawJson: string): PersistentServerStore | null {
+    try {
+      const parsed = JSON.parse(rawJson) as Partial<PersistentServerStore>;
+      if (!parsed || !parsed.db || typeof parsed.db !== 'object') {
+        return null;
+      }
+      const mergedDb = mergeNonDestructiveDatabaseState(parsed.db);
+      const migrationIds = SAFE_PRODUCTION_MIGRATIONS.map((m) => m.id);
+      return {
+        schemaVersion: CURRENT_DB_SCHEMA_VERSION,
+        db: mergedDb,
+        guestQuotas:
+          parsed.guestQuotas && typeof parsed.guestQuotas === 'object'
+            ? parsed.guestQuotas
+            : {},
+        totalPromptsGenerated: Number(parsed.totalPromptsGenerated || 0),
+        totalTokensConsumed: Number(parsed.totalTokensConsumed || 0),
+        appliedMigrations: Array.from(
+          new Set([...(parsed.appliedMigrations || []), ...migrationIds])
+        ),
+        updatedAt: parsed.updatedAt || new Date().toISOString(),
+      };
+    } catch {
+      return null;
+    }
   }
 
   private loadFromDisk(): PersistentServerStore {
     if (this.persistToDisk) {
-      try {
-        if (fs.existsSync(DB_FILE_PATH)) {
-          const raw = fs.readFileSync(DB_FILE_PATH, 'utf-8');
-          const parsed = JSON.parse(raw) as PersistentServerStore;
-          if (parsed && parsed.db && Array.isArray(parsed.db.users)) {
-            const legacyUserIds = new Set(['usr-101', 'usr-102', 'usr-103']);
-            const legacyOrderIds = new Set(['ORD-2409', 'ORD-2385']);
-            const legacyTicketIds = new Set(['TCK-502', 'TCK-498']);
-            const legacyCommentIds = new Set(['cmt-1', 'cmt-2']);
-            const cleanDb: SaasDatabaseState = {
-              ...parsed.db,
-              users: parsed.db.users.filter((u) => !legacyUserIds.has(u.id)),
-              orders: (parsed.db.orders || []).filter(
-                (o) => !legacyOrderIds.has(o.id)
-              ),
-              tickets: (parsed.db.tickets || []).filter(
-                (t) => !legacyTicketIds.has(t.id)
-              ),
-              articles: (parsed.db.articles || []).map((a) => ({
-                ...a,
-                comments: (a.comments || []).filter(
-                  (c) =>
-                    !legacyCommentIds.has(c.id) &&
-                    c.userFullName !== 'سارا محمدی'
-                ),
-              })),
-            };
-            return {
-              db: cleanDb,
-              guestQuotas: parsed.guestQuotas || {},
-              totalPromptsGenerated: Number(parsed.totalPromptsGenerated || 0),
-              totalTokensConsumed: Number(parsed.totalTokensConsumed || 0),
-              updatedAt: parsed.updatedAt || new Date().toISOString(),
-            };
+      // 1. Attempt loading primary persistent database file
+      if (fs.existsSync(this.dbFilePath)) {
+        try {
+          const raw = fs.readFileSync(this.dbFilePath, 'utf-8');
+          const upgraded = this.parseAndUpgradeStore(raw);
+          if (upgraded) {
+            return upgraded;
           }
+        } catch (err) {
+          console.error(
+            '[Promptron DB] Error reading primary database file, attempting backup recovery:',
+            err
+          );
         }
-      } catch {
-        // Fall through to clean production seed
+      }
+
+      // 2. Attempt automatic recovery from atomic .bak file if primary was interrupted
+      if (fs.existsSync(this.dbBackupFilePath)) {
+        try {
+          const backupRaw = fs.readFileSync(this.dbBackupFilePath, 'utf-8');
+          const recovered = this.parseAndUpgradeStore(backupRaw);
+          if (recovered) {
+            console.warn(
+              '[Promptron DB] Successfully recovered production state from .bak snapshot.'
+            );
+            this.saveToDisk(recovered);
+            return recovered;
+          }
+        } catch (err) {
+          console.error('[Promptron DB] Error reading backup database file:', err);
+        }
+      }
+
+      // 3. CRITICAL PRODUCTION GUARD: Never overwrite an existing non-empty production file
+      const primaryExistsWithData =
+        fs.existsSync(this.dbFilePath) &&
+        fs.statSync(this.dbFilePath).size > 16;
+      if (primaryExistsWithData && process.env.NODE_ENV === 'production') {
+        console.error(
+          '[Promptron DB] CRITICAL: Existing production database file could not be parsed. Skipping destructive overwrite to protect disk state.'
+        );
+        return {
+          schemaVersion: CURRENT_DB_SCHEMA_VERSION,
+          db: createProductionSaasDatabase(),
+          guestQuotas: {},
+          totalPromptsGenerated: 0,
+          totalTokensConsumed: 0,
+          appliedMigrations: SAFE_PRODUCTION_MIGRATIONS.map((m) => m.id),
+          updatedAt: new Date().toISOString(),
+        };
       }
     }
 
+    // 4. First-time bootstrap (only runs when no database file exists yet)
     const initial: PersistentServerStore = {
+      schemaVersion: CURRENT_DB_SCHEMA_VERSION,
       db: createProductionSaasDatabase(),
       guestQuotas: {},
       totalPromptsGenerated: 0,
       totalTokensConsumed: 0,
+      appliedMigrations: SAFE_PRODUCTION_MIGRATIONS.map((m) => m.id),
       updatedAt: new Date().toISOString(),
     };
     this.saveToDisk(initial);
     return initial;
   }
 
+  /**
+   * Atomically persists database state using a write-ahead temporary file (.tmp) and backup (.bak)
+   * so container restarts or crashes never corrupt or wipe production data.
+   */
   private saveToDisk(storeToSave: PersistentServerStore = this.store): void {
     storeToSave.updatedAt = new Date().toISOString();
+    storeToSave.schemaVersion = CURRENT_DB_SCHEMA_VERSION;
     if (!this.persistToDisk) return;
     try {
-      if (!fs.existsSync(DATA_DIR)) {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
+      if (!fs.existsSync(this.dataDir)) {
+        fs.mkdirSync(this.dataDir, { recursive: true });
       }
-      fs.writeFileSync(
-        DB_FILE_PATH,
-        JSON.stringify(storeToSave, null, 2),
-        'utf-8'
-      );
-    } catch {
-      // Ignore write errors in read-only environments
+      const serialized = JSON.stringify(storeToSave, null, 2);
+      const tempFilePath = `${this.dbFilePath}.tmp`;
+
+      fs.writeFileSync(tempFilePath, serialized, 'utf-8');
+      if (fs.existsSync(this.dbFilePath)) {
+        fs.copyFileSync(this.dbFilePath, this.dbBackupFilePath);
+      }
+      fs.renameSync(tempFilePath, this.dbFilePath);
+    } catch (err) {
+      console.error('[Promptron DB] Non-fatal write error:', err);
     }
+  }
+
+  public getAppliedMigrations(): string[] {
+    return this.store.appliedMigrations || [];
   }
 
   public getState(): SaasDatabaseState {

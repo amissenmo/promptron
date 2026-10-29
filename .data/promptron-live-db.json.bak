@@ -1,0 +1,209 @@
+{
+  "db": {
+    "settings": {
+      "adminUsername": "amir",
+      "adminPassword": "1234",
+      "adminDisplayName": "امیرحسین مرادی (مدیر کل سیستم)",
+      "adminNotificationEmail": "nextron.team@gmail.com",
+      "notifyOnRegistration": true,
+      "notifyOnPaymentReceipt": true,
+      "notifyOnSupportTicket": true,
+      "bankCardNumber": "6219861973074643",
+      "bankAccountHolderFa": "امیرحسین مرادی",
+      "bankAccountHolderEn": "امیرحسین مرادی (Amirhossein Moradi)",
+      "bankNameFa": "بانک سامان",
+      "bankNameEn": "بانک سامان (Saman Bank)"
+    },
+    "packages": [
+      {
+        "id": "pkg-basic",
+        "badgeFa": "اعتبار ۳۰ روزه",
+        "badgeEn": "30 Days Validity",
+        "titleFa": "بسته پایه (۵۰ توکن)",
+        "titleEn": "Basic Pack (50 Tokens)",
+        "tokens": 50,
+        "durationDays": 30,
+        "priceToman": 145000,
+        "priceFormattedFa": "۱۴۵,۰۰۰ تومان",
+        "priceFormattedEn": "145,000 Toman",
+        "featuresFa": [
+          "۵۰ توکن مصرفی با اعتبار ۳۰ روزه",
+          "مناسب برای ۵۰ پرامپت سریع روزانه",
+          "دسترسی به تست زنده پرامپت با API"
+        ],
+        "featuresEn": [
+          "50 Tokens with 30 days validity",
+          "Great for 50 fast everyday prompts",
+          "Access to live API prompt testing"
+        ]
+      },
+      {
+        "id": "pkg-pro",
+        "badgeFa": "محبوب‌ترین • اعتبار ۶۰ روزه",
+        "badgeEn": "Most Popular • 60 Days Validity",
+        "titleFa": "بسته حرفه‌ای (۲۰۰ توکن)",
+        "titleEn": "Pro Pack (200 Tokens)",
+        "tokens": 200,
+        "durationDays": 60,
+        "priceToman": 380000,
+        "priceFormattedFa": "۳۸۰,۰۰۰ تومان",
+        "priceFormattedEn": "380,000 Toman",
+        "popular": true,
+        "featuresFa": [
+          "۲۰۰ توکن با اعتبار ۶۰ روزه و ۲۰٪ صرفه‌جویی",
+          "دسترسی کامل به هر ۳ حالت سریع، تعاملی و پیشرفته",
+          "پشتیبانی اولویت‌دار از طریق سیستم تیکتینگ"
+        ],
+        "featuresEn": [
+          "200 Tokens with 60 days validity (Save 20%)",
+          "Full access to Fast, Interactive & Advanced modes",
+          "Priority support via ticketing system"
+        ]
+      },
+      {
+        "id": "pkg-enterprise",
+        "badgeFa": "ویژه تیم‌ها • اعتبار ۹۰ روزه",
+        "badgeEn": "For Teams • 90 Days Validity",
+        "titleFa": "اشتراک ویژه و سازمانی (۵۰۰ توکن)",
+        "titleEn": "Enterprise Pack (500 Tokens)",
+        "tokens": 500,
+        "durationDays": 90,
+        "priceToman": 890000,
+        "priceFormattedFa": "۸۹۰,۰۰۰ تومان",
+        "priceFormattedEn": "890,000 Toman",
+        "featuresFa": [
+          "۵۰۰ توکن با اعتبار ۹۰ روزه برای استفاده حرفه‌ای",
+          "پشتیبانی اختصاصی و مشاوره مهندسی پرامپت",
+          "ذخیره‌سازی نامحدود در کتابخانه شخصی"
+        ],
+        "featuresEn": [
+          "500 Tokens with 90 days validity for heavy use",
+          "Dedicated support & prompt consulting",
+          "Unlimited personal prompt library storage"
+        ]
+      }
+    ],
+    "users": [],
+    "orders": [],
+    "tickets": [],
+    "notifications": [],
+    "promptsByUser": {},
+    "articles": [
+      {
+        "id": "art-101",
+        "slug": "smart-model-routing-token-optimization-guide",
+        "titleFa": "راهنمای جامع مسیریابی هوشمند مدل‌ها و کاهش ۷۰٪ مصرف توکن در مهندسی پرامپت",
+        "titleEn": "Complete Guide to Smart Model Routing & 70% Token Optimization in Prompt Engineering",
+        "excerptFa": "چگونه با تفکیک درخواست‌ها بین Gemini 2.0 Flash، DeepSeek و GPT-4o هم سرعت پاسخ‌دهی را ۳ برابر کنیم و هم هزینه API را به حداقل برسانیم؟",
+        "excerptEn": "Learn how routing requests across Gemini 2.0 Flash, DeepSeek-Chat, and GPT-4o triples response speed while cutting token consumption by up to 70%.",
+        "categoryFa": "مهندسی پرامپت و معماری LLM",
+        "categoryEn": "Prompt Engineering & LLM Architecture",
+        "authorName": "امیرحسین مرادی",
+        "publishedAt": "۱۴۰۵/۰۷/۲۸",
+        "readTimeMinutes": 6,
+        "coverImageUrl": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22800%22%20height%3D%22450%22%20viewBox%3D%220%200%20800%20450%22%3E%0A%20%20%20%20%3Cdefs%3E%0A%20%20%20%20%20%20%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%25%22%20y1%3D%220%25%22%20x2%3D%22100%25%22%20y2%3D%22100%25%22%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%230F172A%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%231E293B%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%231D4ED8%22%2F%3E%0A%20%20%20%20%20%20%3C%2FlinearGradient%3E%0A%20%20%20%20%20%20%3Cpattern%20id%3D%22grid%22%20width%3D%2240%22%20height%3D%2240%22%20patternUnits%3D%22userSpaceOnUse%22%3E%0A%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M%2040%200%20L%200%200%200%2040%22%20fill%3D%22none%22%20stroke%3D%22rgba(255%2C255%2C255%2C0.06)%22%20stroke-width%3D%221%22%2F%3E%0A%20%20%20%20%20%20%3C%2Fpattern%3E%0A%20%20%20%20%3C%2Fdefs%3E%0A%20%20%20%20%3Crect%20width%3D%22800%22%20height%3D%22450%22%20rx%3D%2224%22%20fill%3D%22url(%23bg)%22%2F%3E%0A%20%20%20%20%3Crect%20width%3D%22800%22%20height%3D%22450%22%20rx%3D%2224%22%20fill%3D%22url(%23grid)%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%22680%22%20cy%3D%22110%22%20r%3D%22140%22%20fill%3D%22%233B82F6%22%20opacity%3D%220.18%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22360%22%20r%3D%22160%22%20fill%3D%22%231D4ED8%22%20opacity%3D%220.22%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%2256%22%20y%3D%2264%22%20width%3D%22220%22%20height%3D%2234%22%20rx%3D%2217%22%20fill%3D%22rgba(255%2C255%2C255%2C0.12)%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%22166%22%20y%3D%2286%22%20font-family%3D%22Plus%20Jakarta%20Sans%2C%20DejaVu%20Sans%2C%20sans-serif%22%20font-size%3D%2213%22%20font-weight%3D%22bold%22%20fill%3D%22%2393C5FD%22%20text-anchor%3D%22middle%22%3EPROMPT%20ARCHITECTURE%3C%2Ftext%3E%0A%20%20%20%20%3Ctext%20x%3D%2256%22%20y%3D%22175%22%20font-family%3D%22Plus%20Jakarta%20Sans%2C%20DejaVu%20Sans%2C%20sans-serif%22%20font-size%3D%2228%22%20font-weight%3D%22bold%22%20fill%3D%22%23FFFFFF%22%3ESmart%20Model%20Routing%20%26amp%3B%20Token%20Optimization%3C%2Ftext%3E%0A%20%20%20%20%3Crect%20x%3D%2256%22%20y%3D%22220%22%20width%3D%22120%22%20height%3D%224%22%20rx%3D%222%22%20fill%3D%22%2360A5FA%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%2256%22%20y%3D%22385%22%20font-family%3D%22JetBrains%20Mono%2C%20DejaVu%20Sans%20Mono%2C%20monospace%22%20font-size%3D%2213%22%20fill%3D%22%23CBD5E1%22%3EPromptron%20Editorial%20%E2%80%A2%20AI%20Architecture%20%26amp%3B%20Prompt%20Engineering%3C%2Ftext%3E%0A%20%20%3C%2Fsvg%3E",
+        "metaDescription": "آموزش تخصصی مسیریابی هوشمند مدل‌های هوش مصنوعی (Gemini 2.0 Flash، DeepSeek و GPT-4o) و تکنیک‌های فشرده‌سازی پرامپت برای کاهش هزینه توکن.",
+        "metaKeywords": [
+          "مهندسی پرامپت",
+          "بهینه‌سازی توکن",
+          "GapGPT",
+          "DeepSeek",
+          "GPT-4o",
+          "Gemini 2.0 Flash"
+        ],
+        "contentHtmlFa": "<h2>چرا انتخاب هوشمندانه مدل (Smart Model Routing) کلید موفقیت در پرامپت‌نویسی است؟</h2>\n<p>بسیاری از کاربران برای تمام درخواست‌های روزمره خود از سنگین‌ترین مدل‌ها استفاده می‌کنند؛ در حالی که با معماری سه لایه در <strong>Promptron</strong> می‌توانید هر تسک را به دقیق‌ترین موتور اختصاصی خود بسپارید.</p>\n<h2>مقایسه ۳ لایه پردازشی در استودیو پرامپت</h2>\n<ul>\n  <li><strong>لایه اول (سریع / Fast — Gemini 2.0 Flash):</strong> ایده‌آل برای فرمول‌های فوری اکسل، ایمیل‌های اداری و خلاصه‌سازی سریع بدون جملات اضافه.</li>\n  <li><strong>لایه دوم (تعاملی / Interactive — DeepSeek-Chat):</strong> طرح سوالات هوشمند پیش از تولید پرامپت نهایی و ترکیب دقیق خواسته کاربر با پاسخ‌های تکمیلی.</li>\n  <li><strong>لایه سوم (ایجنت پیشرفته / Agentic — GPT-4o &amp; Claude 3.5 Sonnet):</strong> طراحی زنجیره پرامپت‌های چندمرحله‌ای (Contextual Prompt Chaining) برای پروژه‌های نرم‌افزاری و سازمانی.</li>\n</ul>\n<h2>تکنیک حذف مقدمه‌های اضافی (Zero-Filler Compression)</h2>\n<p>با قرار دادن دستور صریح <code>Output ONLY final prompt text. NO intro, NO filler</code> در دستورالعمل سیستم، تا ۶۵ درصد از توکن‌های خروجی صرفه‌جویی می‌شود و پرامپت نهایی مستقیماً آماده کپی خواهد بود.</p>\n<p>برای مطالعه مستندات بیشتر می‌توانید به <a href=\"https://promptron.ir\" target=\"_blank\" rel=\"noopener noreferrer\">وب‌سایت رسمی Promptron</a> مراجعه کنید.</p>",
+        "contentHtmlEn": "<h2>Why Smart Model Routing Matters in Production Prompt Engineering</h2>\n<p>Routing every query to a single frontier model wastes both latency and token budget. Promptron solves this with a 3-Tier architecture powered by Gemini 2.0 Flash, DeepSeek-Chat, and GPT-4o.</p>\n<h2>The 3-Tier Routing Architecture</h2>\n<ul>\n  <li><strong>Tier 1 (Fast — Gemini 2.0 Flash):</strong> Sub-second compilation with strict token caps and zero conversational filler.</li>\n  <li><strong>Tier 2 (Interactive — DeepSeek-Chat):</strong> Dynamic clarifying Q&amp;A concatenation for precision domain tuning.</li>\n  <li><strong>Tier 3 (Agentic — GPT-4o / Claude 3.5 Sonnet):</strong> Multi-step project thread chaining with persistent context memory.</li>\n</ul>",
+        "comments": []
+      },
+      {
+        "id": "art-102",
+        "slug": "deepseek-vs-chatgpt-claude-prompt-strategies",
+        "titleFa": "تفاوت پرامپت‌نویسی برای DeepSeek، Claude 3.5 و ChatGPT در پروژه‌های برنامه‌نویسی",
+        "titleEn": "Prompting Strategies for DeepSeek vs. Claude 3.5 & ChatGPT in Software Engineering",
+        "excerptFa": "بررسی ساختار دستورالعمل‌های بهینه برای مدل استدلالی DeepSeek در مقایسه با Claude و ChatGPT به همراه الگوهای آماده کدنویسی.",
+        "excerptEn": "Discover how to structure prompts specifically for DeepSeek reasoning models compared to Claude 3.5 Sonnet and ChatGPT.",
+        "categoryFa": "هوش مصنوعی و کدنویسی",
+        "categoryEn": "AI & Software Engineering",
+        "authorName": "امیرحسین مرادی",
+        "publishedAt": "۱۴۰۵/۰۷/۲۶",
+        "readTimeMinutes": 5,
+        "coverImageUrl": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22800%22%20height%3D%22450%22%20viewBox%3D%220%200%20800%20450%22%3E%0A%20%20%20%20%3Cdefs%3E%0A%20%20%20%20%20%20%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%25%22%20y1%3D%220%25%22%20x2%3D%22100%25%22%20y2%3D%22100%25%22%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%230F172A%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%231E293B%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23047857%22%2F%3E%0A%20%20%20%20%20%20%3C%2FlinearGradient%3E%0A%20%20%20%20%20%20%3Cpattern%20id%3D%22grid%22%20width%3D%2240%22%20height%3D%2240%22%20patternUnits%3D%22userSpaceOnUse%22%3E%0A%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M%2040%200%20L%200%200%200%2040%22%20fill%3D%22none%22%20stroke%3D%22rgba(255%2C255%2C255%2C0.06)%22%20stroke-width%3D%221%22%2F%3E%0A%20%20%20%20%20%20%3C%2Fpattern%3E%0A%20%20%20%20%3C%2Fdefs%3E%0A%20%20%20%20%3Crect%20width%3D%22800%22%20height%3D%22450%22%20rx%3D%2224%22%20fill%3D%22url(%23bg)%22%2F%3E%0A%20%20%20%20%3Crect%20width%3D%22800%22%20height%3D%22450%22%20rx%3D%2224%22%20fill%3D%22url(%23grid)%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%22680%22%20cy%3D%22110%22%20r%3D%22140%22%20fill%3D%22%2310B981%22%20opacity%3D%220.18%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22360%22%20r%3D%22160%22%20fill%3D%22%23047857%22%20opacity%3D%220.22%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%2256%22%20y%3D%2264%22%20width%3D%22220%22%20height%3D%2234%22%20rx%3D%2217%22%20fill%3D%22rgba(255%2C255%2C255%2C0.12)%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%22166%22%20y%3D%2286%22%20font-family%3D%22Plus%20Jakarta%20Sans%2C%20DejaVu%20Sans%2C%20sans-serif%22%20font-size%3D%2213%22%20font-weight%3D%22bold%22%20fill%3D%22%2393C5FD%22%20text-anchor%3D%22middle%22%3EDEEPSEEK%20%26amp%3B%20REASONING%3C%2Ftext%3E%0A%20%20%20%20%3Ctext%20x%3D%2256%22%20y%3D%22175%22%20font-family%3D%22Plus%20Jakarta%20Sans%2C%20DejaVu%20Sans%2C%20sans-serif%22%20font-size%3D%2228%22%20font-weight%3D%22bold%22%20fill%3D%22%23FFFFFF%22%3EMastering%20DeepSeek%2C%20Claude%20%26amp%3B%20GPT-4o%20Chains%3C%2Ftext%3E%0A%20%20%20%20%3Crect%20x%3D%2256%22%20y%3D%22220%22%20width%3D%22120%22%20height%3D%224%22%20rx%3D%222%22%20fill%3D%22%2360A5FA%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%2256%22%20y%3D%22385%22%20font-family%3D%22JetBrains%20Mono%2C%20DejaVu%20Sans%20Mono%2C%20monospace%22%20font-size%3D%2213%22%20fill%3D%22%23CBD5E1%22%3EPromptron%20Editorial%20%E2%80%A2%20AI%20Architecture%20%26amp%3B%20Prompt%20Engineering%3C%2Ftext%3E%0A%20%20%3C%2Fsvg%3E",
+        "metaDescription": "مقایسه کاربردی پرامپت‌نویسی برای مدل DeepSeek، Claude و ChatGPT در برنامه‌نویسی و تحلیل سیستم‌های نرم‌افزاری.",
+        "metaKeywords": [
+          "DeepSeek",
+          "پرامپت برنامه‌نویسی",
+          "Claude 3.5",
+          "ChatGPT",
+          "زنجیره پرامپت"
+        ],
+        "contentHtmlFa": "<h2>ویژگی منحصربه‌فرد مدل DeepSeek در تحلیل منطقی</h2>\n<p>مدل <strong>DeepSeek</strong> زمانی بهترین خروجی را ارائه می‌دهد که هدف نهایی، محدودیت‌های معماری و فرمت خروجی به صورت ساختاریافته و بدون ابهام بیان شوند.</p>\n<h2>چگونه مقصد (Target AI) را در استودیو پرامپت انتخاب کنیم؟</h2>\n<p>در نوار ابزار پایین استودیو پرامپت، کافی است گزینه <strong>مقصد: DeepSeek</strong> را انتخاب کنید تا ساختار پرامپت بر اساس الگوهای استدلالی گام‌به‌گام تنظیم گردد.</p>\n<ul>\n  <li>تعریف دقیق ورودی و خروجی تابع یا ماژول</li>\n  <li>استفاده از قابلیت زنجیره پروژه (Project Threads) برای توسعه مرحله‌به‌مرحله بک‌اند و فرانت‌اند</li>\n</ul>",
+        "contentHtmlEn": "<h2>Optimizing Prompts for DeepSeek Reasoning</h2>\n<p>DeepSeek excels when given crisp architectural constraints and clear input/output contracts rather than verbose roleplay preambles.</p>\n<h2>Selecting DeepSeek as Your Target AI</h2>\n<p>Select <strong>Target: DeepSeek</strong> in the Promptron composer toolbar to automatically format constraints for reasoning-first execution.</p>",
+        "comments": []
+      },
+      {
+        "id": "art-103",
+        "slug": "automated-excel-financial-dashboards-with-ai",
+        "titleFa": "ساخت داشبوردهای مالی خودکار در اکسل و گوگل شیت با پرامپت‌های تعاملی (مدل ۲)",
+        "titleEn": "Building Automated Excel & Google Sheets Financial Dashboards with Interactive Prompts",
+        "excerptFa": "آموزش گام‌به‌گام استفاده از مدل تعاملی برای تولید فرمول‌های ترکیبی XLOOKUP، محاسبه سود و زیان ماهانه و نمودارهای مدیریتی.",
+        "excerptEn": "Step-by-step guide to generating copy-ready XLOOKUP formulas, P&L tables, and executive charts using Model 2 Interactive prompts.",
+        "categoryFa": "اکسل و هوش مصنوعی مالی",
+        "categoryEn": "Excel & Financial AI",
+        "authorName": "سارا محمدی",
+        "publishedAt": "۱۴۰۵/۰۷/۲۴",
+        "readTimeMinutes": 4,
+        "coverImageUrl": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22800%22%20height%3D%22450%22%20viewBox%3D%220%200%20800%20450%22%3E%0A%20%20%20%20%3Cdefs%3E%0A%20%20%20%20%20%20%3ClinearGradient%20id%3D%22bg%22%20x1%3D%220%25%22%20y1%3D%220%25%22%20x2%3D%22100%25%22%20y2%3D%22100%25%22%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%230F172A%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%231E293B%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%236D28D9%22%2F%3E%0A%20%20%20%20%20%20%3C%2FlinearGradient%3E%0A%20%20%20%20%20%20%3Cpattern%20id%3D%22grid%22%20width%3D%2240%22%20height%3D%2240%22%20patternUnits%3D%22userSpaceOnUse%22%3E%0A%20%20%20%20%20%20%20%20%3Cpath%20d%3D%22M%2040%200%20L%200%200%200%2040%22%20fill%3D%22none%22%20stroke%3D%22rgba(255%2C255%2C255%2C0.06)%22%20stroke-width%3D%221%22%2F%3E%0A%20%20%20%20%20%20%3C%2Fpattern%3E%0A%20%20%20%20%3C%2Fdefs%3E%0A%20%20%20%20%3Crect%20width%3D%22800%22%20height%3D%22450%22%20rx%3D%2224%22%20fill%3D%22url(%23bg)%22%2F%3E%0A%20%20%20%20%3Crect%20width%3D%22800%22%20height%3D%22450%22%20rx%3D%2224%22%20fill%3D%22url(%23grid)%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%22680%22%20cy%3D%22110%22%20r%3D%22140%22%20fill%3D%22%238B5CF6%22%20opacity%3D%220.18%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%22140%22%20cy%3D%22360%22%20r%3D%22160%22%20fill%3D%22%236D28D9%22%20opacity%3D%220.22%22%2F%3E%0A%20%20%20%20%3Crect%20x%3D%2256%22%20y%3D%2264%22%20width%3D%22220%22%20height%3D%2234%22%20rx%3D%2217%22%20fill%3D%22rgba(255%2C255%2C255%2C0.12)%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%22166%22%20y%3D%2286%22%20font-family%3D%22Plus%20Jakarta%20Sans%2C%20DejaVu%20Sans%2C%20sans-serif%22%20font-size%3D%2213%22%20font-weight%3D%22bold%22%20fill%3D%22%2393C5FD%22%20text-anchor%3D%22middle%22%3EEXCEL%20%26amp%3B%20FINANCIAL%20AI%3C%2Ftext%3E%0A%20%20%20%20%3Ctext%20x%3D%2256%22%20y%3D%22175%22%20font-family%3D%22Plus%20Jakarta%20Sans%2C%20DejaVu%20Sans%2C%20sans-serif%22%20font-size%3D%2228%22%20font-weight%3D%22bold%22%20fill%3D%22%23FFFFFF%22%3EAutomated%20Financial%20Dashboards%20in%20Excel%3C%2Ftext%3E%0A%20%20%20%20%3Crect%20x%3D%2256%22%20y%3D%22220%22%20width%3D%22120%22%20height%3D%224%22%20rx%3D%222%22%20fill%3D%22%2360A5FA%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%2256%22%20y%3D%22385%22%20font-family%3D%22JetBrains%20Mono%2C%20DejaVu%20Sans%20Mono%2C%20monospace%22%20font-size%3D%2213%22%20fill%3D%22%23CBD5E1%22%3EPromptron%20Editorial%20%E2%80%A2%20AI%20Architecture%20%26amp%3B%20Prompt%20Engineering%3C%2Ftext%3E%0A%20%20%3C%2Fsvg%3E",
+        "metaDescription": "آموزش ساخت فرمول‌های پیشرفته اکسل و گوگل شیت و داشبورد سود و زیان ماهانه با استفاده از مدل تعاملی پرامپترون.",
+        "metaKeywords": [
+          "فرمول‌نویسی اکسل با هوش مصنوعی",
+          "داشبورد مالی اکسل",
+          "پرامپت اکسل",
+          "XLOOKUP"
+        ],
+        "contentHtmlFa": "<h2>تبدیل نیازهای حسابداری به فرمول‌های آماده کپی</h2>\n<p>با استفاده از <strong>مدل ۲ (تعاملی)</strong> در پرامپترون، سیستم پیش از تولید پرامپت نهایی از شما می‌پرسد که خروجی را برای Microsoft Excel می‌خواهید یا Google Sheets و چه سطحی از نمودار مدنظر شماست.</p>\n<h2>مزایای ادغام پاسخ‌های کاربر در پرامپت نهایی</h2>\n<p>ترکیب خواسته اولیه شما با پاسخ‌های دقیق به سوالات سیستم باعث می‌شود فرمول خروجی بدون خطای سینتکس و دقیقاً منطبق بر ستون‌های جدول شما تولید شود.</p>",
+        "contentHtmlEn": "<h2>Turning Financial Goals into Copy-Ready Formulas</h2>\n<p>Using Model 2 (Interactive), Promptron asks targeted questions about your spreadsheet platform and chart requirements before synthesizing the final prompt.</p>",
+        "comments": []
+      }
+    ]
+  },
+  "guestQuotas": {
+    "ip:37.19.196.15": {
+      "key": "ip:37.19.196.15",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-10-29T18:36:39.356Z",
+      "updatedAt": "2026-10-29T18:36:39.356Z"
+    },
+    "cookie:fp-mvtw0ege-e331a2v0": {
+      "key": "cookie:fp-mvtw0ege-e331a2v0",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-10-29T18:36:39.356Z",
+      "updatedAt": "2026-10-29T18:36:39.356Z"
+    },
+    "ip:127.0.0.1": {
+      "key": "ip:127.0.0.1",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-10-29T20:47:23.622Z",
+      "updatedAt": "2026-10-29T20:47:23.622Z"
+    },
+    "cookie:fp-mvu0lcdg-idc07fff": {
+      "key": "cookie:fp-mvu0lcdg-idc07fff",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-10-29T20:47:23.622Z",
+      "updatedAt": "2026-10-29T20:47:23.622Z"
+    },
+    "cookie:fp-mvu0qdxb-zdhhz9zu": {
+      "key": "cookie:fp-mvu0qdxb-zdhhz9zu",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-10-29T20:51:18.914Z",
+      "updatedAt": "2026-10-29T20:51:18.914Z"
+    }
+  },
+  "totalPromptsGenerated": 0,
+  "totalTokensConsumed": 0,
+  "updatedAt": "2026-10-29T20:51:18.914Z"
+}

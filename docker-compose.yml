@@ -11,9 +11,14 @@ services:
       NODE_ENV: production
       PORT: 3000
       SITE_URL: https://promptron.ir
+      PROMPTRON_DATA_DIR: /app/.data
+      DB_MIGRATION_STRATEGY: safe-up-only
+      DB_ALLOW_DESTRUCTIVE_SYNC: 'false'
       GAPGPT_API_KEY: ${GAPGPT_API_KEY:-sk-5srcMwMd15uk4iP9dvcvT5UVlZggp7wm2QZTNpTdeolCO5O2}
       DATABASE_URL: postgresql://${POSTGRES_USER:-promptron}:${POSTGRES_PASSWORD:-promptron_secret}@postgres:5432/${POSTGRES_DB:-promptron_db}
       REDIS_URL: redis://redis:6379
+    volumes:
+      - promptron_appdata:/app/.data
     depends_on:
       postgres:
         condition: service_healthy
@@ -30,10 +35,15 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-promptron}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-promptron_secret}
       POSTGRES_DB: ${POSTGRES_DB:-promptron_db}
+      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - promptron_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-promptron} -d ${POSTGRES_DB:-promptron_db}']
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U ${POSTGRES_USER:-promptron} -d ${POSTGRES_DB:-promptron_db}',
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -44,7 +54,23 @@ services:
     image: redis:7-alpine
     container_name: promptron_redis
     restart: unless-stopped
-    command: ['redis-server', '--appendonly', 'yes', '--maxmemory', '256mb', '--maxmemory-policy', 'allkeys-lru']
+    command:
+      [
+        'redis-server',
+        '--dir',
+        '/data',
+        '--appendonly',
+        'yes',
+        '--appendfsync',
+        'everysec',
+        '--save',
+        '60',
+        '1',
+        '--maxmemory',
+        '256mb',
+        '--maxmemory-policy',
+        'noeviction',
+      ]
     volumes:
       - promptron_redisdata:/data
     healthcheck:
@@ -71,8 +97,16 @@ services:
 
 volumes:
   promptron_pgdata:
+    name: promptron_pgdata
+    driver: local
   promptron_redisdata:
+    name: promptron_redisdata
+    driver: local
+  promptron_appdata:
+    name: promptron_appdata
+    driver: local
 
 networks:
   promptron_net:
+    name: promptron_net
     driver: bridge

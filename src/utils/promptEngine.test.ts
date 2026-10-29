@@ -1121,3 +1121,116 @@ test('Strict Zod Validation (Phone 11 digits ^09\\d{9}$, National ID 10 digits ^
   assert.ok(studioSeo.keywords.includes('مهندسی پرامت'));
   assert.equal(studioSeo.canonicalUrl, 'https://promptron.ir/');
 });
+
+test('Zero-Data-Loss Deployment & Google OAuth Error Resilience: Safe Migrations, Persistent Volume Survival, Backup Recovery, and OAuth Popup/Redirect Guards', async () => {
+  const fs = await import('fs');
+  const os = await import('os');
+  const path = await import('path');
+  const {
+    assertSafeDatabaseMigration,
+    SAFE_PRODUCTION_MIGRATIONS,
+    PersistentDatabaseService,
+  } = await import('../services/DatabaseService');
+  const {
+    isUserCancelledAuthError,
+    shouldFallbackToRedirect,
+    isRestrictedInAppBrowser,
+    extractFirebaseAuthError,
+  } = await import('../lib/firebase');
+
+  // 1. Verify all startup migrations are strictly non-destructive
+  for (const m of SAFE_PRODUCTION_MIGRATIONS) {
+    const check = assertSafeDatabaseMigration(m.sql, 'production');
+    assert.equal(check.safe, true);
+  }
+
+  // Verify destructive commands throw in production
+  assert.throws(() => {
+    assertSafeDatabaseMigration('DROP TABLE users;', 'production');
+  }, /Blocked destructive database operation/);
+
+  assert.throws(() => {
+    assertSafeDatabaseMigration('sequelize.sync({ force: true })', 'production');
+  }, /Blocked destructive database operation/);
+
+  assert.throws(() => {
+    assertSafeDatabaseMigration('prisma db:push --force-reset', 'production');
+  }, /Blocked destructive database operation/);
+
+  // 2. Verify data persists across service restarts & recovers from .bak if primary is corrupted
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'promptron-db-test-'));
+  try {
+    const dbInstance1 = new PersistentDatabaseService({
+      persistToDisk: true,
+      dataDir: tempDir,
+    });
+    const provisioned = dbInstance1.loginOrProvisionGoogleUser({
+      uid: 'prod-uid-777',
+      email: 'persistent.user@gmail.com',
+      fullName: 'کاربر ماندگار پروداکشن',
+    });
+    assert.equal(provisioned.success, true);
+    dbInstance1.updateUserByAdmin(provisioned.user!.id, { tokens: 500 });
+
+    // Simulate container rebuild / restart pointing to the same mounted volume directory
+    const dbInstance2 = new PersistentDatabaseService({
+      persistToDisk: true,
+      dataDir: tempDir,
+    });
+    const reloadedUser = dbInstance2
+      .getState()
+      .users.find((u) => u.email === 'persistent.user@gmail.com');
+    assert.ok(reloadedUser, 'User must survive restart without database wipe');
+    assert.equal(reloadedUser?.tokens, 500);
+    assert.ok(dbInstance2.getAppliedMigrations().length >= 2);
+
+    // Simulate interrupted write corrupting primary file -> must recover from .bak automatically
+    const primaryPath = path.join(tempDir, 'promptron-live-db.json');
+    fs.writeFileSync(primaryPath, '{corrupted_json', 'utf-8');
+
+    const dbInstance3 = new PersistentDatabaseService({
+      persistToDisk: true,
+      dataDir: tempDir,
+    });
+    const recoveredUser = dbInstance3
+      .getState()
+      .users.find((u) => u.email === 'persistent.user@gmail.com');
+    assert.ok(recoveredUser, 'User must be recovered from atomic .bak snapshot');
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+
+  // 3. Verify Google OAuth error classification & redirect fallback rules
+  assert.equal(isUserCancelledAuthError('auth/popup-closed-by-user'), true);
+  assert.equal(isUserCancelledAuthError('auth/cancelled-popup-request'), true);
+  assert.equal(isUserCancelledAuthError('auth/unauthorized-domain'), false);
+
+  assert.equal(shouldFallbackToRedirect('auth/popup-blocked'), true);
+  assert.equal(
+    shouldFallbackToRedirect('auth/operation-not-supported-in-this-environment'),
+    true
+  );
+  assert.equal(shouldFallbackToRedirect('auth/cross-origin-cookies'), true);
+  assert.equal(shouldFallbackToRedirect('auth/popup-closed-by-user'), false);
+
+  assert.equal(
+    isRestrictedInAppBrowser(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Instagram 312.0'
+    ),
+    true
+  );
+  assert.equal(
+    isRestrictedInAppBrowser(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/128.0.0.0 Safari/537.36'
+    ),
+    false
+  );
+
+  const extracted = extractFirebaseAuthError({
+    code: 'auth/unauthorized-domain',
+    message: 'This domain is not authorized',
+  });
+  assert.equal(extracted.code, 'auth/unauthorized-domain');
+  assert.equal(extracted.message, 'This domain is not authorized');
+});
+

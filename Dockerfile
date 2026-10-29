@@ -22,16 +22,24 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3000
+ENV PROMPTRON_DATA_DIR=/app/.data
+ENV DB_MIGRATION_STRATEGY=safe-up-only
+ENV DB_ALLOW_DESTRUCTIVE_SYNC=false
+
+# Ensure persistent data directory exists and is declared as a mount volume
+RUN mkdir -p /app/.data
+VOLUME ["/app/.data"]
 
 # Copy package manifests and install production + tsx runtime dependencies
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev && npm install tsx
 
-# Copy compiled frontend assets and backend server runtime
+# Copy compiled frontend assets and backend server runtime (never copy local .data)
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server.ts ./server.ts
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/index.html ./index.html
+COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 
 EXPOSE 3000
 
