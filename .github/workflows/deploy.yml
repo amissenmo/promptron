@@ -1,0 +1,56 @@
+name: Promptron Production CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    name: Build, Lint & Run Automated Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: TypeScript & Lint Verification
+        run: npm run lint
+
+      - name: Run Automated Unit & Integration Test Suite
+        run: npx tsx --test src/utils/promptEngine.test.ts
+
+      - name: Build Production Bundle
+        run: npm run build
+
+  deploy:
+    name: Zero-Downtime Docker Deployment to Ubuntu VPS
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+
+    steps:
+      - name: Deploy to Hetzner Ubuntu VPS via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -e
+            cd /opt/promptron
+            git fetch origin main
+            git reset --hard origin/main
+            docker compose pull postgres redis nginx
+            docker compose up -d --build --remove-orphans
+            docker image prune -f

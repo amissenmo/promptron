@@ -1,0 +1,6 @@
+{
+  "name": "PromptCraft",
+  "description": "Minimalist AI Prompt Engineering platform with 3-tier prompt synthesis, interactive clarifying questions, inline variable editing, live sandbox testing, and bilingual English/Persian support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
