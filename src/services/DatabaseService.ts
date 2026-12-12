@@ -253,10 +253,54 @@ export function mergeNonDestructiveDatabaseState(
   };
 }
 
-const DEFAULT_DATA_DIR = path.resolve(
-  process.cwd(),
-  process.env.PROMPTRON_DATA_DIR || '.data'
-);
+export const PARSPACK_DEFAULT_PVC_DIR = '/app/data';
+
+export function isDirectoryWritable(dirPath: string): boolean {
+  try {
+    if (!fs.existsSync(dirPath)) return false;
+    const stat = fs.statSync(dirPath);
+    if (!stat.isDirectory()) return false;
+    fs.accessSync(dirPath, fs.constants.R_OK | fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves the persistent storage directory in strict priority order:
+ *  1) Explicit constructor option (used by unit tests)
+ *  2) process.env.PROMPTRON_DATA_DIR || process.env.DATA_DIR
+ *  3) /app/data (if mounted and writable — ParsPack PVC)
+ *  4) Fallback to path.join(process.cwd(), '.data')
+ */
+export function resolvePersistentDataDir(options?: {
+  explicitDir?: string;
+  env?: Record<string, string | undefined>;
+  pvcDir?: string;
+  cwd?: string;
+  checkWritable?: (dirPath: string) => boolean;
+}): string {
+  const cwd = options?.cwd || process.cwd();
+  const env = options?.env || process.env;
+  const pvcDir = options?.pvcDir ?? PARSPACK_DEFAULT_PVC_DIR;
+  const checkWritable = options?.checkWritable || isDirectoryWritable;
+
+  if (options?.explicitDir && options.explicitDir.trim()) {
+    return path.resolve(cwd, options.explicitDir.trim());
+  }
+
+  const envDir = (env.PROMPTRON_DATA_DIR || env.DATA_DIR || '').trim();
+  if (envDir) {
+    return path.resolve(cwd, envDir);
+  }
+
+  if (pvcDir && checkWritable(pvcDir)) {
+    return path.resolve(pvcDir);
+  }
+
+  return path.join(cwd, '.data');
+}
 
 export class PersistentDatabaseService {
   private store: PersistentServerStore;
@@ -267,9 +311,9 @@ export class PersistentDatabaseService {
 
   constructor(options?: { persistToDisk?: boolean; dataDir?: string }) {
     this.persistToDisk = options?.persistToDisk ?? true;
-    this.dataDir = options?.dataDir
-      ? path.resolve(options.dataDir)
-      : DEFAULT_DATA_DIR;
+    this.dataDir = resolvePersistentDataDir({
+      explicitDir: options?.dataDir,
+    });
     this.dbFilePath = path.join(this.dataDir, 'promptron-live-db.json');
     this.dbBackupFilePath = path.join(
       this.dataDir,
@@ -277,6 +321,10 @@ export class PersistentDatabaseService {
     );
     this.runSafeStartupMigrations();
     this.store = this.loadFromDisk();
+  }
+
+  public getDataDir(): string {
+    return this.dataDir;
   }
 
   /**

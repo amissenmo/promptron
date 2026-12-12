@@ -2665,6 +2665,67 @@ test('Phase 9: Transparent per-tier (mode: single) and concurrent all-3-tiers (m
   assert.ok(partialAllRes.messageFa.includes('۲ از ۳') || partialAllRes.messageFa.includes('2 از 3'));
 });
 
+test('ParsPack S2I Deployment: resolvePersistentDataDir follows strict priority (PROMPTRON_DATA_DIR > DATA_DIR > writable /app/data > ./.data)', async () => {
+  const fs = await import('fs');
+  const os = await import('os');
+  const path = await import('path');
+  const { resolvePersistentDataDir, isDirectoryWritable } = await import(
+    '../services/DatabaseService'
+  );
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'promptron-pvc-test-'));
+  const fakePvc = path.join(tmpRoot, 'app-data-pvc');
+  fs.mkdirSync(fakePvc, { recursive: true });
+
+  try {
+    // 1. PROMPTRON_DATA_DIR overrides DATA_DIR and writable PVC
+    assert.equal(
+      resolvePersistentDataDir({
+        env: { PROMPTRON_DATA_DIR: '/custom/promptron-dir', DATA_DIR: '/custom/data-dir' },
+        pvcDir: fakePvc,
+        cwd: tmpRoot,
+      }),
+      path.resolve('/custom/promptron-dir')
+    );
+
+    // 2. DATA_DIR overrides writable PVC when PROMPTRON_DATA_DIR is absent
+    assert.equal(
+      resolvePersistentDataDir({
+        env: { DATA_DIR: '/custom/data-dir' },
+        pvcDir: fakePvc,
+        cwd: tmpRoot,
+      }),
+      path.resolve('/custom/data-dir')
+    );
+
+    // 3. Auto-detects writable /app/data PVC when env vars are unset
+    assert.equal(isDirectoryWritable(fakePvc), true);
+    assert.equal(
+      resolvePersistentDataDir({
+        env: {},
+        pvcDir: fakePvc,
+        cwd: tmpRoot,
+      }),
+      path.resolve(fakePvc)
+    );
+
+    // 4. Falls back to path.join(cwd, '.data') when PVC does not exist or is not writable
+    const missingPvc = path.join(tmpRoot, 'nonexistent-pvc');
+    assert.equal(isDirectoryWritable(missingPvc), false);
+    assert.equal(
+      resolvePersistentDataDir({
+        env: {},
+        pvcDir: missingPvc,
+        cwd: tmpRoot,
+      }),
+      path.join(tmpRoot, '.data')
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

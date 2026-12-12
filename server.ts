@@ -1,4 +1,5 @@
 import express from 'express';
+import fs from 'fs';
 import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -311,7 +312,11 @@ function requireAdminAuth(
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const parsedPort = Number(process.env.PORT);
+  const PORT =
+    Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535
+      ? parsedPort
+      : 3000;
 
   registerServerAiConfigProvider(() => liveDatabase.getStoredAiConfig());
 
@@ -1889,14 +1894,27 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
+    const distIndexPath = path.join(distPath, 'index.html');
+    if (!fs.existsSync(distIndexPath)) {
+      console.log(
+        '[Promptron] Production dist/index.html missing — building frontend bundle via Vite...'
+      );
+      const { build: viteBuild } = await import('vite');
+      await viteBuild({ root: __dirname });
+    }
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.sendFile(distIndexPath);
     });
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Promptron server listening on http://localhost:${PORT}`);
+    console.log(
+      `Promptron server listening on http://0.0.0.0:${PORT} (NODE_ENV=${process.env.NODE_ENV || 'development'})`
+    );
+    console.log(
+      `[Promptron DB] Persistent data directory: ${liveDatabase.getDataDir()}`
+    );
   });
 }
 
