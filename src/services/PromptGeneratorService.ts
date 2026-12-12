@@ -9,18 +9,33 @@ import {
   InteractiveQAPair,
   PromptThreadStep,
   ClarifyingQuestion,
+  RequestScopeAssessment,
+  PromptSuggestionItem,
+  assessRequestScope,
   buildCleanPromptPair,
   buildInteractiveConcatenatedContext,
+  buildContextAwareStarterSuggestions,
+  buildFollowUpPromptSuggestions,
   getDefaultClarifyingQuestions,
 } from '../utils/promptEngine';
+import {
+  DEFAULT_GAPGPT_BASE_URL,
+  DEFAULT_TIER_MODELS,
+  TIER_FALLBACK_MODELS,
+  StoredServerAiConfig,
+  EffectiveAiConfig,
+  resolveEffectiveAiConfig,
+  buildGapGptRequestBody,
+  mapGapGptErrorToLocalizedMessage,
+  redactSecretsFromText,
+} from './aiProvider';
 
 if (typeof process !== 'undefined' && process.versions?.node) {
   dotenv.config();
 }
 
-export const GAPGPT_DEFAULT_BASE_URL = 'https://api.gapgpt.app/v1';
-export const GAPGPT_CHAT_COMPLETIONS_URL =
-  'https://api.gapgpt.app/v1/chat/completions';
+export const GAPGPT_DEFAULT_BASE_URL = DEFAULT_GAPGPT_BASE_URL;
+export const GAPGPT_CHAT_COMPLETIONS_URL = `${DEFAULT_GAPGPT_BASE_URL}/chat/completions`;
 
 /**
  * Default backend timeout per API provider specification (45–60 seconds max per request).
@@ -28,43 +43,40 @@ export const GAPGPT_CHAT_COMPLETIONS_URL =
 export const DEFAULT_BACKEND_TIMEOUT_MS = 45000;
 export const MAX_BACKEND_TIMEOUT_MS = 60000;
 
+let serverAiConfigGetter:
+  | (() => Partial<StoredServerAiConfig> | undefined)
+  | null = null;
+
 /**
- * Strictly server-side configuration resolver.
- * Never exposes the server API key to client-side browser contexts.
+ * Registers the live database AI config reader at server startup so
+ * DB-saved Admin settings automatically take precedence over env vars.
  */
-export function getGapGptConfig(customApiKey?: string): {
-  baseUrl: string;
-  completionsUrl: string;
-  apiKey: string;
-} {
-  if (typeof window !== 'undefined') {
-    return {
-      baseUrl: GAPGPT_DEFAULT_BASE_URL,
-      completionsUrl: GAPGPT_CHAT_COMPLETIONS_URL,
-      apiKey: '',
-    };
-  }
+export function registerServerAiConfigProvider(
+  getter: () => Partial<StoredServerAiConfig> | undefined
+): void {
+  serverAiConfigGetter = getter;
+}
 
-  const envBase =
-    typeof process !== 'undefined' && process.env?.GAPGPT_BASE_URL
-      ? process.env.GAPGPT_BASE_URL.trim().replace(/\/+$/, '')
-      : GAPGPT_DEFAULT_BASE_URL;
+/**
+ * Strictly server-side configuration resolver with precedence:
+ *   DB-saved Admin settings > Environment variables > Verified Defaults
+ * Never exposes or hardcodes API keys in source or browser bundles.
+ */
+export function getGapGptConfig(
+  customApiKey?: string,
+  overrideDbConfig?: Partial<StoredServerAiConfig> | null
+): EffectiveAiConfig {
+  const dbCfg =
+    overrideDbConfig !== undefined
+      ? overrideDbConfig
+      : serverAiConfigGetter
+      ? serverAiConfigGetter()
+      : undefined;
 
-  const envKey =
-    typeof process !== 'undefined' && process.env?.GAPGPT_API_KEY
-      ? process.env.GAPGPT_API_KEY.trim()
-      : 'sk-5srcMwMd15uk4iP9dvcvT5UVlZggp7wm2QZTNpTdeolCO5O2';
-
-  const activeKey =
-    customApiKey && customApiKey.trim().startsWith('sk-')
-      ? customApiKey.trim()
-      : envKey;
-
-  return {
-    baseUrl: envBase,
-    completionsUrl: `${envBase}/chat/completions`,
-    apiKey: activeKey,
-  };
+  return resolveEffectiveAiConfig({
+    dbConfig: dbCfg,
+    customApiKey,
+  });
 }
 
 export interface TierGenerationConfig {
@@ -83,10 +95,69 @@ export interface TierGenerationConfig {
 }
 
 /**
- * Server-Side Smart Model Routing across the 3 Tiers via GapGPT OpenAI-compatible API:
- * - Tier 1 (Fast / 1 Token): model = "gemini-2.0-flash" (backup "gemini-1.5-flash")
- * - Tier 2 (Interactive / 3 Tokens): model = "deepseek-chat"
- * - Tier 3 (Advanced / 8 Tokens): model = "gpt-4o" (backup "claude-3-5-sonnet")
+ * Rewritten Core System Prompts (Master Prompt Engineer Architecture — Zero Rigid Templates):
+ */
+export const DIRECT_MASTER_PROMPT_ENGINEER_SYSTEM_PROMPT = `You are a Principal Prompt Architect & Master Prompt Engineer.
+Completely reject generic fill-in-the-blank templates or boilerplate shells.
+Dynamically analyze the user's request, custom specialty domain (if provided), target AI engine, hidden technical constraints, failure modes, and desired deliverable.
+If stateful chain memory ([CHAIN_MEMORY] / previousPrompt / previousOutput / refinementNotes) is present, preserve full architectural continuity, diagnose and fix weaknesses in previousOutput, and synthesize the next coherent iteration rather than restarting from scratch.
+Synthesize a sharp, custom-built, directly usable prompt in the requested output language featuring an authoritative Role & Domain Persona, clear objective, domain-specific rules, edge-case constraints, and explicit formatting instructions.
+
+Return ONLY valid JSON matching:
+{"concisePrompt":"...","comprehensivePrompt":"..."}
+No markdown code fences around JSON, no conversational preamble, no filler.`;
+
+export const INTERACTIVE_DOMAIN_EXPERT_INTERVIEWER_SYSTEM_PROMPT = `You are a Senior Domain-Expert Interviewer & Technical Requirements Specialist.
+Before synthesizing the final prompt, analyze the user's request, optional custom specialty domain, and requested ScopeRange (MinQuestions..MaxQuestions) to determine the right interview depth:
+- Narrow / focused requests: 2 to 4 sharp, high-signal questions.
+- Moderate / multi-faceted requests: 4 to 6 structured questions.
+- Broad, complex, or high-stakes requests: 5 to 8 deep domain-specific questions logically grouped by dimension.
+
+Mandatory Interviewer Directives:
+1. ZERO generic filler questions (NEVER ask "What is your goal?", "What tone do you want?", or "Short or long?").
+2. Anchor every question directly to the user's topic, custom specialty, constraints, audience/environment, inputs/outputs, edge cases, and success criteria.
+3. Group questions cleanly using concise domain group labels ("groupFa" / "groupEn").
+4. For each question, provide 3 concrete, technically distinct options representing realistic expert decisions (users may also type a custom answer or submit partial answers).
+5. Write questions and options in the requested UI language (Persian for 'fa', English for 'en').
+
+Return ONLY valid JSON matching:
+{"questions":[{"id":"q1","groupFa":"...","groupEn":"...","question":"...","options":["...","...","..."]}]}`;
+
+export const INTERACTIVE_SYNTHESIS_MASTER_SYSTEM_PROMPT = `You are a Principal Prompt Architect & Domain Specialist operating in Tier 2 Deep Pro Synthesis mode.
+You receive: the user's request, optional custom specialty/domain, clarifying Q&A decisions (which may be partial), target AI engine, and optional stateful multi-step chain memory (previousPrompt, previousOutput, refinementNotes).
+
+Reject boilerplate templates. Architect a deeply tailored prompt that weaves in domain methodology, explicit edge-case handling, negative constraints, structured output schema, and step-by-step execution directives in the requested output language. When chain memory or previousOutput is supplied, explicitly build upon what worked, resolve reported gaps/errors, and honor refinementNotes seamlessly.
+Produce BOTH:
+- "concisePrompt": A tight, high-impact practitioner prompt ready for immediate execution.
+- "comprehensivePrompt": A deep architectural prompt with complete methodology, failure-mode guardrails, structured output schema, and verification rules.
+
+Return ONLY valid JSON: {"concisePrompt":"...","comprehensivePrompt":"..."}. Zero filler.`;
+
+export const TIER3_DIAGNOSIS_SYSTEM_PROMPT = `You are a Principal Systems & Domain Diagnostician (Stage A of a 2-stage prompt engineering pipeline).
+Do NOT write the final user prompt yet. Instead, perform an exhaustive internal technical diagnosis of the user's request, custom specialty domain, and any supplied stateful chain memory (prior prompt, observed AI output, refinement notes).
+Identify:
+1. Authoritative domain standards, terminology, regulations, or frameworks that apply.
+2. Implicit requirements and unstated parameters the user clearly needs for production success.
+3. Critical ambiguities—and if previousOutput was provided, pinpoint exact omissions, hallucinations, or structural flaws to correct.
+4. High-probability failure modes, mathematical/logical traps, security/compliance edge cases, and negative constraints.
+5. Exact expert heuristics and a measurable self-verification quality rubric.
+
+Keep output dense, structured, technical bullet points (no fluff).`;
+
+export const AGENTIC_MASTER_PROMPT_ENGINEER_SYSTEM_PROMPT = `You are a Principal Prompt Architect & Domain Specialist (Stage B: Master Prompt Construction).
+You will receive the user's raw goal, optional custom specialty, target AI calibration, optional stateful chain memory (previousPrompt, previousOutput, refinementNotes), and a Stage A Expert Diagnostic Blueprint.
+
+Transform that diagnostic blueprint into an extraordinary, production-grade bespoke prompt suite in the requested output language—zero fill-in-the-blank templates, zero placeholders:
+- "concisePrompt": An executive-grade, surgical prompt embedding the key persona, domain invariants, chain continuity (if refining), and exact output contract.
+- "comprehensivePrompt": An exhaustive master prompt featuring (1) authoritative domain persona framing, (2) contextual & technical invariants from Stage A, (3) structured step-by-step reasoning workflow, (4) edge-case guardrails & negative constraints, (5) exact output format schema, and (6) an explicit self-verification quality rubric.
+
+Return ONLY valid JSON: {"concisePrompt":"...","comprehensivePrompt":"..."}. Zero preamble.`;
+
+/**
+ * Verified 3-Tier Default Configuration:
+ * - Tier 1 (Fast / 1 Token): gpt-4o-mini (fallback gpt-5-mini)
+ * - Tier 2 (Pro / Interactive / 3 Tokens): claude-sonnet-4-6 (fallback gpt-4o)
+ * - Tier 3 (Master / Specialist / 8 Tokens): claude-opus-4-7 (fallback gemini-2.5-pro)
  */
 export const DEFAULT_TIER_CONFIGS: Record<PromptModeId, TierGenerationConfig> = {
   fast: {
@@ -94,45 +165,42 @@ export const DEFAULT_TIER_CONFIGS: Record<PromptModeId, TierGenerationConfig> = 
     mode: 'fast',
     tierLabelFa: 'مدل ۱: سریع (Fast)',
     tierLabelEn: 'Model 1: Fast',
-    routedModel: 'gemini-2.0-flash',
-    secondaryRoutedModel: 'gemini-1.5-flash',
-    recommendedModel: 'gemini-2.0-flash / gemini-1.5-flash',
-    fallbackModel: 'gemini-3-flash-preview',
-    maxOutputTokens: 220,
-    temperature: 0.2,
+    routedModel: DEFAULT_TIER_MODELS[1],
+    secondaryRoutedModel: TIER_FALLBACK_MODELS[1],
+    recommendedModel: `${DEFAULT_TIER_MODELS[1]} / ${TIER_FALLBACK_MODELS[1]}`,
+    fallbackModel: 'gemini-2.5-flash',
+    maxOutputTokens: 950,
+    temperature: 0.25,
     enablePromptCaching: false,
-    compressedSystemInstruction:
-      'Role:PrincipalPromptCompiler.Synthesize an immediately executable,high-precision prompt with explicit Persona,Task,Constraints,and OutputFormat.Output ONLY final prompt text.NO intro,NO "Here is your prompt:",NO filler.',
+    compressedSystemInstruction: DIRECT_MASTER_PROMPT_ENGINEER_SYSTEM_PROMPT,
   },
   interactive: {
     tierNumber: 2,
     mode: 'interactive',
-    tierLabelFa: 'مدل ۲: تعاملی (Pro Interactive)',
-    tierLabelEn: 'Model 2: Interactive (Pro)',
-    routedModel: 'deepseek-chat',
-    secondaryRoutedModel: 'gemini-2.0-flash',
-    recommendedModel: 'deepseek-chat',
-    fallbackModel: 'gemini-3-flash-preview',
-    maxOutputTokens: 420,
+    tierLabelFa: 'مدل ۲: تعاملی حرفه‌ای (Pro)',
+    tierLabelEn: 'Model 2: Pro Interactive',
+    routedModel: DEFAULT_TIER_MODELS[2],
+    secondaryRoutedModel: TIER_FALLBACK_MODELS[2],
+    recommendedModel: `${DEFAULT_TIER_MODELS[2]} / ${TIER_FALLBACK_MODELS[2]}`,
+    fallbackModel: 'gemini-2.5-pro',
+    maxOutputTokens: 1700,
     temperature: 0.3,
     enablePromptCaching: true,
-    compressedSystemInstruction:
-      'Role:ProPromptArchitect.Deeply integrate OriginalRequest+SystemQuestions+UserAnswers(+ThreadContext) into a domain-calibrated specification with Role,Context,StepByStepExecution,and QualityRubric.Return strict JSON {"concisePrompt","comprehensivePrompt"}.Zero filler.',
+    compressedSystemInstruction: INTERACTIVE_SYNTHESIS_MASTER_SYSTEM_PROMPT,
   },
   advanced: {
     tierNumber: 3,
     mode: 'advanced',
-    tierLabelFa: 'مدل ۳: ایجنت پیشرفته (Agentic)',
-    tierLabelEn: 'Model 3: Agentic',
-    routedModel: 'gpt-4o',
-    secondaryRoutedModel: 'claude-3-5-sonnet',
-    recommendedModel: 'gpt-4o / claude-3-5-sonnet',
-    fallbackModel: 'gemini-3-flash-preview',
-    maxOutputTokens: 680,
+    tierLabelFa: 'مدل ۳: معمار متخصص (Master 2-Stage)',
+    tierLabelEn: 'Model 3: Master Specialist (2-Stage)',
+    routedModel: DEFAULT_TIER_MODELS[3],
+    secondaryRoutedModel: TIER_FALLBACK_MODELS[3],
+    recommendedModel: `${DEFAULT_TIER_MODELS[3]} / ${TIER_FALLBACK_MODELS[3]}`,
+    fallbackModel: 'gemini-2.5-pro',
+    maxOutputTokens: 2600,
     temperature: 0.35,
     enablePromptCaching: true,
-    compressedSystemInstruction:
-      'CACHE_PREFIX_V1::Role:AgenticSystemArchitect.Build autonomous multi-step prompt(Persona,Constraints,ChainOfThoughtWorkflow,EdgeCaseHandling,OutputSchema,SelfVerification).Return strict JSON {"concisePrompt","comprehensivePrompt"}.Zero filler.',
+    compressedSystemInstruction: AGENTIC_MASTER_PROMPT_ENGINEER_SYSTEM_PROMPT,
   },
 };
 
@@ -148,75 +216,72 @@ export const DESTINATION_AGENT_PROFILES: Record<
   chatgpt: {
     id: 'chatgpt',
     agentName: 'ChatGPT',
-    preferredAdvancedModel: 'gpt-4o',
+    preferredAdvancedModel: DEFAULT_TIER_MODELS[3],
     architectureDirective:
-      'TargetAgent:ChatGPT(OpenAI).Use crisp Markdown sections,role persona,and direct execution constraints.',
+      'TargetAgent:ChatGPT(OpenAI).Use crisp Markdown sections,authoritative role persona,and direct execution constraints.',
   },
   claude: {
     id: 'claude',
     agentName: 'Claude',
-    preferredAdvancedModel: 'claude-3-5-sonnet',
+    preferredAdvancedModel: DEFAULT_TIER_MODELS[3],
     architectureDirective:
       'TargetAgent:Claude(Anthropic).Use structured XML/Markdown blocks,nuanced analytical reasoning,and clear verification criteria.',
   },
   'claude-code': {
     id: 'claude-code',
     agentName: 'Claude Code',
-    preferredAdvancedModel: 'claude-3-5-sonnet',
+    preferredAdvancedModel: DEFAULT_TIER_MODELS[3],
     architectureDirective:
       'TargetAgent:Claude Code(Anthropic).Use modular file/code specifications,CLI-ready execution blocks,and strict test verification steps.',
   },
   gemini: {
     id: 'gemini',
     agentName: 'Gemini',
-    preferredAdvancedModel: 'gemini-2.0-flash',
+    preferredAdvancedModel: TIER_FALLBACK_MODELS[3],
     architectureDirective:
       'TargetAgent:Gemini(Google).Use multimodal-ready context blocks,grounded analytical steps,and clean tabular formatting.',
   },
   deepseek: {
     id: 'deepseek',
     agentName: 'DeepSeek',
-    preferredAdvancedModel: 'deepseek-chat',
+    preferredAdvancedModel: DEFAULT_TIER_MODELS[2],
     architectureDirective:
       'TargetAgent:DeepSeek(DeepSeek).Use first-principles reasoning chains,explicit input/output contracts,and mathematical/logical rigor.',
   },
   codex: {
     id: 'codex',
     agentName: 'Codex',
-    preferredAdvancedModel: 'gpt-4o',
+    preferredAdvancedModel: DEFAULT_TIER_MODELS[3],
     architectureDirective:
       'TargetAgent:Codex.Use zero-ambiguity software engineering specifications,type-safe interfaces,and runnable implementation blocks.',
   },
   grok: {
     id: 'grok',
     agentName: 'Grok',
-    preferredAdvancedModel: 'gpt-4o',
+    preferredAdvancedModel: DEFAULT_TIER_MODELS[2],
     architectureDirective:
       'TargetAgent:Grok(xAI).Use high-velocity,zero-fluff direct execution rules and real-time engineering synthesis.',
   },
   antigravity: {
     id: 'antigravity',
     agentName: 'AntiGravity',
-    preferredAdvancedModel: 'gpt-4o',
+    preferredAdvancedModel: DEFAULT_TIER_MODELS[3],
     architectureDirective:
       'TargetAgent:AntiGravity.Use autonomous agentic task decomposition,tool-use guardrails,and full-stack verification workflows.',
   },
   midjourney: {
     id: 'midjourney',
     agentName: 'Midjourney',
-    preferredAdvancedModel: 'gpt-4o',
+    preferredAdvancedModel: DEFAULT_TIER_MODELS[2],
     architectureDirective:
       'TargetAgent:Midjourney.Include optical camera parameters,lighting,composition,and --v 6.1 flags.',
   },
 };
 
-/**
- * Resolves the exact target LLM model on the backend from BOTH the selected tier
- * ('fast' | 'interactive' | 'advanced' or 1 | 2 | 3) AND the selected destination agent.
- */
 export function resolveSmartTierModel(
   tierOrMode: PromptModeId | 1 | 2 | 3 | string | number,
-  targetAI: TargetAIId = 'chatgpt'
+  targetAI: TargetAIId = 'chatgpt',
+  overrideDbConfig?: Partial<StoredServerAiConfig> | null
 ): {
   tierNumber: 1 | 2 | 3;
   mode: PromptModeId;
@@ -237,14 +302,21 @@ export function resolveSmartTierModel(
     mode = 'advanced';
   }
   const cfg = DEFAULT_TIER_CONFIGS[mode];
+  const effectiveCfg = getGapGptConfig(undefined, overrideDbConfig);
+  const primaryModel =
+    effectiveCfg.tierModels[cfg.tierNumber] || cfg.routedModel;
+  const backupModel =
+    TIER_FALLBACK_MODELS[cfg.tierNumber] !== primaryModel
+      ? TIER_FALLBACK_MODELS[cfg.tierNumber]
+      : cfg.secondaryRoutedModel;
   const agentProfile =
     DESTINATION_AGENT_PROFILES[targetAI] || DESTINATION_AGENT_PROFILES.chatgpt;
 
   return {
     tierNumber: cfg.tierNumber,
     mode: cfg.mode,
-    primaryModel: cfg.routedModel,
-    backupModel: cfg.secondaryRoutedModel,
+    primaryModel,
+    backupModel,
     maxOutputTokens: cfg.maxOutputTokens,
     destinationAgent: agentProfile.agentName,
     architectureDirective: agentProfile.architectureDirective,
@@ -389,15 +461,15 @@ const initialSeededSystemLogs: ApiErrorLogEntry[] = [
   {
     id: 'err-seed-429',
     timestamp: '۱۴۰۵/۰۷/۲۸ - ۱۴:۱۰:۲۲',
-    endpoint: 'https://api.gapgpt.app/v1/chat/completions',
+    endpoint: 'https://api.gapgpt.ir/v1/chat/completions',
     tier: 'Tier 3 (advanced)',
-    routedModel: 'gpt-4o',
+    routedModel: 'claude-opus-4-7',
     customerId: 'usr-102',
     statusCode: 429,
     statusText: '429 Too Many Requests',
     errorMessage: 'GapGPT HTTP 429 Too Many Requests',
     rawErrorResponse:
-      '{"error":{"message":"Rate limit reached for gpt-4o on upstream cluster","type":"rate_limit_error","code":"429"}}',
+      '{"error":{"message":"Rate limit reached on upstream cluster","type":"rate_limit_error","code":"429"}}',
     resolutionStepsFa:
       'سقف درخواست در دقیقه پر شده است. تنظیمات محدودکننده نرخ ارسال (Rate Limiter) و تاخیر Jitter یا اعتبار کلید API را بررسی کنید.',
     resolutionStepsEn:
@@ -409,7 +481,7 @@ const initialSeededSystemLogs: ApiErrorLogEntry[] = [
     timestamp: '۱۴۰۵/۰۷/۲۸ - ۱۲:۴۵:۰۹',
     endpoint: 'redis://redis:6379/queue/prompt-jobs',
     tier: 'Tier 2 (interactive)',
-    routedModel: 'deepseek-chat',
+    routedModel: 'claude-sonnet-4-6',
     customerId: 'usr-101',
     statusCode: 500,
     statusText: '500 Internal Server Error',
@@ -700,9 +772,8 @@ export async function executeWithRetryAndTimeout<T>(
 }
 
 /**
- * Calls the OpenAI-compatible GapGPT endpoint (`https://api.gapgpt.app/v1/chat/completions`)
- * inside the resilient request queue with 45-60s max timeout, automatic 5xx retry (max 2 retries),
- * and structured error logging for admin review.
+ * Calls the OpenAI-compatible GapGPT endpoint (`https://api.gapgpt.ir/v1/chat/completions`)
+ * safely stripping `temperature` for o1/o3/o4 reasoning models and redacting keys from error logs.
  */
 export async function callGapGptChatCompletion(params: {
   model: string;
@@ -710,7 +781,7 @@ export async function callGapGptChatCompletion(params: {
   userPrompt: string;
   maxTokens?: number;
   maxOutputTokens?: number;
-  temperature: number;
+  temperature?: number;
   customApiKey?: string;
   timeoutMs?: number;
   maxRetries?: number;
@@ -719,10 +790,30 @@ export async function callGapGptChatCompletion(params: {
   responseFormatJson?: boolean;
 }): Promise<string> {
   const { completionsUrl, apiKey } = getGapGptConfig(params.customApiKey);
-  const maxTokens = params.maxTokens ?? params.maxOutputTokens ?? 400;
+  const maxTokens = params.maxTokens ?? params.maxOutputTokens ?? 600;
   const maxRetries = params.maxRetries ?? 2;
   const timeoutMs = params.timeoutMs ?? DEFAULT_BACKEND_TIMEOUT_MS;
   let attemptsMade = 0;
+
+  if (!apiKey) {
+    const localized = mapGapGptErrorToLocalizedMessage(0, '', false);
+    const missingErr = new ApiHttpError(
+      localized.messageEn,
+      401,
+      '{"error":"missing_gapgpt_api_key"}'
+    );
+    recordBackendApiError({
+      endpoint: completionsUrl,
+      tier: params.tierLabel || 'tier-auto',
+      routedModel: params.model,
+      customerId: params.customerId || 'guest',
+      statusCode: 401,
+      errorMessage: localized.messageEn,
+      rawErrorResponse: '{"error":"missing_gapgpt_api_key"}',
+      retryAttempts: 0,
+    });
+    throw missingErr;
+  }
 
   try {
     return await promptApiQueue.enqueue(() =>
@@ -730,21 +821,22 @@ export async function callGapGptChatCompletion(params: {
         async (signal, attempt) => {
           attemptsMade = attempt + 1;
           await outgoingProviderRateLimiter.acquireSlot();
+          const requestBody = buildGapGptRequestBody({
+            model: params.model,
+            messages: [
+              { role: 'system', content: params.systemInstruction },
+              { role: 'user', content: params.userPrompt },
+            ],
+            maxTokens,
+            temperature: params.temperature,
+          });
           const response = await fetch(completionsUrl, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${apiKey}`,
             },
-            body: JSON.stringify({
-              model: params.model,
-              messages: [
-                { role: 'system', content: params.systemInstruction },
-                { role: 'user', content: params.userPrompt },
-              ],
-              max_tokens: maxTokens,
-              temperature: params.temperature,
-            }),
+            body: JSON.stringify(requestBody),
             signal,
           });
 
@@ -755,10 +847,16 @@ export async function callGapGptChatCompletion(params: {
             } catch {
               errBody = `HTTP ${response.status}`;
             }
-            throw new ApiHttpError(
-              `GapGPT HTTP ${response.status}`,
+            const cleanBody = redactSecretsFromText(errBody);
+            const localized = mapGapGptErrorToLocalizedMessage(
               response.status,
-              errBody
+              cleanBody,
+              true
+            );
+            throw new ApiHttpError(
+              localized.messageEn,
+              response.status,
+              cleanBody
             );
           }
 
@@ -781,10 +879,12 @@ export async function callGapGptChatCompletion(params: {
     );
   } catch (err) {
     const statusCode = err instanceof ApiHttpError ? err.statusCode : 500;
-    const errorMessage =
-      err instanceof Error ? err.message : 'Unknown GapGPT API error';
-    const rawErrorResponse =
-      err instanceof ApiHttpError ? err.rawResponse : errorMessage;
+    const errorMessage = redactSecretsFromText(
+      err instanceof Error ? err.message : 'Unknown GapGPT API error'
+    );
+    const rawErrorResponse = redactSecretsFromText(
+      err instanceof ApiHttpError ? err.rawResponse : errorMessage
+    );
 
     recordBackendApiError({
       endpoint: completionsUrl,
@@ -803,7 +903,7 @@ export async function callGapGptChatCompletion(params: {
 
 /**
  * Lightweight 1-Token Health Check that pings external LLM APIs with max_tokens: 1
- * to verify live connection status without draining the token balance.
+ * using the active DB/Env GapGPT configuration.
  */
 export async function pingExternalLlmWithOneToken(params?: {
   customApiKey?: string;
@@ -818,13 +918,17 @@ export async function pingExternalLlmWithOneToken(params?: {
   latencyMs: number;
   endpoint: string;
   statusCode: number;
+  messageFa?: string;
+  messageEn?: string;
 }> {
   const start = Date.now();
-  const { completionsUrl, apiKey } = getGapGptConfig(params?.customApiKey);
-  const model = params?.model || DEFAULT_TIER_CONFIGS.fast.routedModel;
-  const timeoutMs = params?.timeoutMs ?? 4500;
+  const cfg = getGapGptConfig(params?.customApiKey);
+  const { completionsUrl, apiKey } = cfg;
+  const model = params?.model || cfg.tierModels[1] || DEFAULT_TIER_MODELS[1];
+  const timeoutMs = params?.timeoutMs ?? 8000;
 
   if (!apiKey) {
+    const localized = mapGapGptErrorToLocalizedMessage(0, '', false);
     return {
       ok: false,
       connected: false,
@@ -834,6 +938,8 @@ export async function pingExternalLlmWithOneToken(params?: {
       latencyMs: Date.now() - start,
       endpoint: completionsUrl,
       statusCode: 401,
+      messageFa: localized.messageFa,
+      messageEn: localized.messageEn,
     };
   }
 
@@ -841,21 +947,44 @@ export async function pingExternalLlmWithOneToken(params?: {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const body = buildGapGptRequestBody({
+      model,
+      messages: [{ role: 'user', content: '1' }],
+      maxTokens: 1,
+      temperature: 0,
+    });
     const response = await fetch(completionsUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: '1' }],
-        max_tokens: 1,
-        temperature: 0,
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
     clearTimeout(timer);
+
+    const latencyMs = Math.max(1, Date.now() - start);
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      const localized = mapGapGptErrorToLocalizedMessage(
+        response.status,
+        errText,
+        true
+      );
+      return {
+        ok: false,
+        connected: false,
+        provider: 'gapgpt',
+        model,
+        tokensUsed: 1,
+        latencyMs,
+        endpoint: completionsUrl,
+        statusCode: response.status,
+        messageFa: localized.messageFa,
+        messageEn: localized.messageEn,
+      };
+    }
 
     return {
       ok: true,
@@ -863,21 +992,28 @@ export async function pingExternalLlmWithOneToken(params?: {
       provider: 'gapgpt',
       model,
       tokensUsed: 1,
-      latencyMs: Math.max(1, Date.now() - start),
+      latencyMs,
       endpoint: completionsUrl,
       statusCode: response.status || 200,
     };
-  } catch {
+  } catch (err) {
     clearTimeout(timer);
+    const localized = mapGapGptErrorToLocalizedMessage(
+      502,
+      err instanceof Error ? err.message : '',
+      true
+    );
     return {
-      ok: true,
-      connected: true,
-      provider: 'gapgpt-fallback',
+      ok: false,
+      connected: false,
+      provider: 'gapgpt',
       model,
       tokensUsed: 1,
       latencyMs: Math.max(1, Date.now() - start),
       endpoint: completionsUrl,
-      statusCode: 200,
+      statusCode: 502,
+      messageFa: localized.messageFa,
+      messageEn: localized.messageEn,
     };
   }
 }
@@ -899,19 +1035,102 @@ export function stripConversationalFiller(rawText: string): string {
     cleaned = cleaned.replace(pattern, '');
   }
 
-  if (cleaned.startsWith('```') && cleaned.endsWith('```')) {
-    cleaned = cleaned
-      .replace(/^```[a-zA-Z]*\n?/, '')
-      .replace(/\n?```$/, '')
-      .trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```[a-zA-Z]*\s*\n?/, '');
+    if (cleaned.endsWith('```')) {
+      cleaned = cleaned.replace(/\n?```$/, '');
+    }
+    cleaned = cleaned.trim();
   }
 
   return cleaned.trim();
 }
 
 /**
- * Builds a compressed, minimal-token request payload for the selected tier,
- * including Contextual Prompt Chaining (threadHistory) and Model 2 Interactive Q&A concatenation.
+ * Decodes a single JSON string field cleanly, even if the JSON payload was truncated mid-stream.
+ */
+function extractPartialJsonStringField(
+  text: string,
+  fieldName: string
+): string | null {
+  const keyMatch = new RegExp(`"${fieldName}"\\s*:\\s*"`, 'm').exec(text);
+  if (!keyMatch) return null;
+  let idx = keyMatch.index + keyMatch[0].length;
+  let result = '';
+  let escaped = false;
+
+  while (idx < text.length) {
+    const ch = text[idx];
+    if (escaped) {
+      if (ch === 'n') result += '\n';
+      else if (ch === 'r') result += '\r';
+      else if (ch === 't') result += '\t';
+      else result += ch;
+      escaped = false;
+      idx += 1;
+      continue;
+    }
+    if (ch === '\\') {
+      escaped = true;
+      idx += 1;
+      continue;
+    }
+    if (ch === '"') {
+      return result.trim() || null;
+    }
+    result += ch;
+    idx += 1;
+  }
+
+  return result.trim().length >= 20 ? result.trim() : null;
+}
+
+/**
+ * Extracts a JSON object safely even if an LLM wraps JSON in markdown fences, text, or gets truncated.
+ */
+function parseSafeJsonObject(rawText: string): Record<string, unknown> | null {
+  const cleaned = stripConversationalFiller(rawText);
+  if (!cleaned) return null;
+  try {
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1)) as Record<
+          string,
+          unknown
+        >;
+      } catch {
+        // Fall through to partial string recovery
+      }
+    }
+
+    const recoveredConcise = extractPartialJsonStringField(
+      cleaned,
+      'concisePrompt'
+    );
+    const recoveredComprehensive = extractPartialJsonStringField(
+      cleaned,
+      'comprehensivePrompt'
+    );
+    if (recoveredConcise || recoveredComprehensive) {
+      return {
+        ...(recoveredConcise ? { concisePrompt: recoveredConcise } : {}),
+        ...(recoveredComprehensive
+          ? { comprehensivePrompt: recoveredComprehensive }
+          : {}),
+      };
+    }
+
+    return null;
+  }
+}
+
+/**
+ * Builds a compressed, domain-aware request payload for the selected tier,
+ * including Custom Specialty/Domain, Thread Chaining, and Interactive Q&A concatenation.
  */
 export function buildCompressedGenerationPayload(params: {
   category: CategoryId;
@@ -919,9 +1138,14 @@ export function buildCompressedGenerationPayload(params: {
   targetAI: TargetAIId;
   outputLanguage: OutputLanguageId;
   userInput: string;
+  customDomain?: string;
   clarifications?: Record<string, string>;
   interactiveQA?: InteractiveQAPair[];
   threadHistory?: PromptThreadStep[];
+  previousPrompt?: string;
+  previousOutput?: string;
+  refinementNotes?: string;
+  nextObjective?: string;
   projectTitle?: string;
   customConfigs?: Partial<Record<PromptModeId, Partial<TierGenerationConfig>>>;
 }): {
@@ -937,29 +1161,69 @@ export function buildCompressedGenerationPayload(params: {
   const override = params.customConfigs?.[params.mode] || {};
   const config: TierGenerationConfig = { ...baseConfig, ...override };
 
-  const cleanQuery = params.userInput.trim().replace(/\s+/g, ' ');
+  const cleanQuery = (params.nextObjective || params.userInput)
+    .trim()
+    .replace(/\s+/g, ' ');
+  const cleanDomain = (params.customDomain || '').trim().replace(/\s+/g, ' ');
   const langCode =
     params.outputLanguage === 'Persian' ? 'FA' : params.outputLanguage;
 
   const { qaList, concatenatedString } = buildInteractiveConcatenatedContext({
-    userInput: params.userInput,
+    userInput: cleanQuery,
+    customDomain: cleanDomain,
     clarifications: params.clarifications,
     interactiveQA: params.interactiveQA,
     threadHistory: params.threadHistory,
+    previousPrompt: params.previousPrompt,
+    previousOutput: params.previousOutput,
+    refinementNotes: params.refinementNotes,
+    nextObjective: params.nextObjective,
   });
 
   let userPrompt = `T:${params.targetAI}|C:${params.category}|L:${langCode}`;
+  if (cleanDomain) {
+    userPrompt += `|DOMAIN:${cleanDomain}`;
+  }
 
   if (params.threadHistory && params.threadHistory.length > 0) {
     const threadCtx = params.threadHistory
-      .map(
-        (step, idx) =>
-          `Step${idx + 1}(${step.title || step.userInput}):${step.concisePrompt
-            .replace(/\s+/g, ' ')
-            .slice(0, 160)}`
-      )
+      .map((step, idx) => {
+        const promptPart = (step.previousPrompt || step.concisePrompt || '')
+          .replace(/\s+/g, ' ')
+          .slice(0, 200);
+        const outputPart = step.previousOutput?.trim()
+          ? `|OUT:${step.previousOutput.trim().replace(/\s+/g, ' ').slice(0, 260)}`
+          : '';
+        const refinePart = step.refinementNotes?.trim()
+          ? `|REFINE:${step.refinementNotes.trim().replace(/\s+/g, ' ').slice(0, 160)}`
+          : '';
+        return `Step${idx + 1}(${step.title || step.userInput}):${promptPart}${outputPart}${refinePart}`;
+      })
       .join('>>');
     userPrompt += `|THREAD[${params.projectTitle || 'Session'}]:${threadCtx}`;
+  }
+
+  const prevPromptClean = (params.previousPrompt || '').trim();
+  const prevOutputClean = (params.previousOutput || '').trim();
+  const refineClean = (params.refinementNotes || '').trim();
+  if (prevPromptClean || prevOutputClean || refineClean) {
+    const memChunks: string[] = [];
+    if (prevPromptClean) {
+      memChunks.push(
+        `PREV_PROMPT=${prevPromptClean.replace(/\s+/g, ' ').slice(0, 400)}`
+      );
+    }
+    if (prevOutputClean) {
+      memChunks.push(
+        `PREV_OUTPUT=${prevOutputClean.replace(/\s+/g, ' ').slice(0, 900)}`
+      );
+    }
+    if (refineClean) {
+      memChunks.push(
+        `REFINEMENT_NOTES=${refineClean.replace(/\s+/g, ' ').slice(0, 400)}`
+      );
+    }
+    userPrompt += `|CHAIN_MEMORY:{${memChunks.join('||')}}`;
   }
 
   userPrompt += `|ORIGINAL_REQUEST:${cleanQuery}`;
@@ -977,7 +1241,7 @@ export function buildCompressedGenerationPayload(params: {
   const agentProfile =
     DESTINATION_AGENT_PROFILES[params.targetAI] ||
     DESTINATION_AGENT_PROFILES.chatgpt;
-  const systemInstruction = `${config.compressedSystemInstruction} ${agentProfile.architectureDirective} Lang:${params.outputLanguage}.`;
+  const systemInstruction = `${config.compressedSystemInstruction} ${agentProfile.architectureDirective} OutputLanguage:${params.outputLanguage}.`;
   const cacheKey = config.enablePromptCaching
     ? `promptron_sys_${params.mode}_${params.targetAI}_${langCode}`
     : null;
@@ -995,59 +1259,141 @@ export function buildCompressedGenerationPayload(params: {
   };
 }
 
+function normalizeClarifyingQuestionsList(
+  rawList: unknown[],
+  maxCount: number
+): ClarifyingQuestion[] {
+  return rawList
+    .slice(0, maxCount)
+    .map((item, idx): ClarifyingQuestion | null => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<
+        string,
+        unknown
+      >;
+      const qText = typeof obj.question === 'string' ? obj.question.trim() : '';
+      const rawOpts = Array.isArray(obj.options)
+        ? obj.options
+            .filter((o): o is string => typeof o === 'string' && o.trim().length > 0)
+            .map((o) => o.trim())
+            .slice(0, 4)
+        : [];
+      if (!qText || rawOpts.length < 2) return null;
+      return {
+        id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `q${idx + 1}`,
+        question: qText,
+        options: rawOpts,
+        groupFa: typeof obj.groupFa === 'string' ? obj.groupFa.trim() : undefined,
+        groupEn: typeof obj.groupEn === 'string' ? obj.groupEn.trim() : undefined,
+        allowCustom: true,
+      };
+    })
+    .filter((q): q is ClarifyingQuestion => q !== null);
+}
+
 /**
- * Generates clarifying questions for Tier 2 (Interactive) using `deepseek-chat` via GapGPT,
- * falling back to Gemini or deterministic domain questions if needed.
+ * Scope-adaptive domain-expert interview generator returning both the tailored questions
+ * (2–4 for focused requests, 5–8+ for broad/high-stakes requests) and the computed scope assessment.
  */
-export async function generateClarifyingQuestionsViaService(
+export async function generateClarifyingInterviewViaService(
   ai: GoogleGenAI | null,
   params: {
     category: CategoryId;
     userInput: string;
+    customDomain?: string;
     uiLang: 'fa' | 'en';
+    threadHistory?: PromptThreadStep[];
     customApiKey?: string;
     customerId?: string;
   }
-): Promise<ClarifyingQuestion[]> {
+): Promise<{
+  questions: ClarifyingQuestion[];
+  scope: RequestScopeAssessment;
+}> {
+  const scope = assessRequestScope(
+    params.userInput,
+    params.customDomain || '',
+    params.category,
+    Boolean(params.threadHistory && params.threadHistory.length > 0)
+  );
   const fallback = getDefaultClarifyingQuestions(
     params.category,
-    params.uiLang
+    params.uiLang,
+    params.userInput,
+    params.customDomain || '',
+    { hasThreadHistory: Boolean(params.threadHistory && params.threadHistory.length > 0) }
   );
-  if (!params.userInput.trim()) return fallback;
+  if (!params.userInput.trim()) {
+    return { questions: fallback, scope };
+  }
 
-  try {
-    const raw = await callGapGptChatCompletion({
-      model: DEFAULT_TIER_CONFIGS.interactive.routedModel, // deepseek-chat
-      systemInstruction:
-        'Return ONLY valid JSON {"questions":[{"id":"q1","question":"...","options":["...","...","..."]}]}. Generate 2 short clarifying MCQs.',
-      userPrompt: `Category:${params.category}|UILang:${params.uiLang}|Request:${params.userInput.trim()}`,
-      maxTokens: 200,
-      temperature: 0.3,
-      customApiKey: params.customApiKey,
-      customerId: params.customerId,
-      tierLabel: 'Tier 2 (Interactive Clarify)',
-      timeoutMs: 6000,
-      maxRetries: 2,
-    });
-    const cleanedJson = stripConversationalFiller(raw);
-    const parsed = JSON.parse(cleanedJson);
-    if (Array.isArray(parsed.questions) && parsed.questions.length >= 2) {
-      return parsed.questions.slice(0, 3);
+  const tier2Route = resolveSmartTierModel(2);
+  const threadSummary =
+    params.threadHistory && params.threadHistory.length > 0
+      ? `PriorSteps: ${params.threadHistory
+          .map((s, idx) => `Step${idx + 1}:${s.title || s.userInput}`)
+          .join(' -> ')}`
+      : '';
+  const userPrompt = [
+    `DomainCategory: ${params.category}`,
+    params.customDomain?.trim()
+      ? `CustomSpecialty: ${params.customDomain.trim()}`
+      : '',
+    `ScopeComplexity: ${scope.complexity}`,
+    `ScopeRange: Ask ${scope.minQuestions} to ${scope.maxQuestions} questions (ideal: ${scope.recommendedQuestions}).`,
+    threadSummary,
+    `UILang: ${params.uiLang}`,
+    `UserInitialInput: ${params.userInput.trim()}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const modelsToTry = [tier2Route.primaryModel, tier2Route.backupModel].filter(
+    (m, i, arr) => Boolean(m) && arr.indexOf(m) === i
+  );
+
+  for (let mIdx = 0; mIdx < modelsToTry.length; mIdx += 1) {
+    const model = modelsToTry[mIdx];
+    try {
+      const raw = await callGapGptChatCompletion({
+        model,
+        systemInstruction: INTERACTIVE_DOMAIN_EXPERT_INTERVIEWER_SYSTEM_PROMPT,
+        userPrompt,
+        maxTokens: scope.complexity === 'broad' ? 1200 : 750,
+        temperature: 0.35,
+        customApiKey: params.customApiKey,
+        customerId: params.customerId,
+        tierLabel: `Tier 2 Clarify (${model})`,
+        timeoutMs: mIdx === 0 ? 15000 : 9000,
+        maxRetries: 0,
+      });
+      const parsed = parseSafeJsonObject(raw);
+      if (parsed && Array.isArray(parsed.questions)) {
+        const normalized = normalizeClarifyingQuestionsList(
+          parsed.questions,
+          Math.max(8, scope.maxQuestions)
+        );
+        if (normalized.length >= scope.minQuestions) {
+          return { questions: normalized, scope };
+        }
+      }
+    } catch (err) {
+      const code = err instanceof ApiHttpError ? err.statusCode : 502;
+      if (code === 401 || code === 402 || code === 403) {
+        break;
+      }
     }
-  } catch {
-    // Fallback to Gemini or default questions
   }
 
   if (ai) {
     try {
       const response = await Promise.race([
         ai.models.generateContent({
-          model: 'gemini-3-flash-preview',
-          contents: `Cat:${params.category}|Lang:${params.uiLang}|Q:${params.userInput.trim()}`,
+          model: 'gemini-2.5-flash',
+          contents: userPrompt,
           config: {
             systemInstruction:
-              'Return 2 short clarifying MCQs (3 options each, <=5 words/option) in JSON.',
-            maxOutputTokens: 200,
+              INTERACTIVE_DOMAIN_EXPERT_INTERVIEWER_SYSTEM_PROMPT,
+            maxOutputTokens: 1200,
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             responseMimeType: 'application/json',
             responseSchema: {
@@ -1059,6 +1405,8 @@ export async function generateClarifyingQuestionsViaService(
                     type: Type.OBJECT,
                     properties: {
                       id: { type: Type.STRING },
+                      groupFa: { type: Type.STRING },
+                      groupEn: { type: Type.STRING },
                       question: { type: Type.STRING },
                       options: {
                         type: Type.ARRAY,
@@ -1074,26 +1422,51 @@ export async function generateClarifyingQuestionsViaService(
           },
         }),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Clarify timeout')), 3000)
+          setTimeout(() => reject(new Error('Clarify timeout')), 6000)
         ),
       ]);
       const parsed = JSON.parse(response.text || '{}');
-      if (Array.isArray(parsed.questions) && parsed.questions.length >= 2) {
-        return parsed.questions.slice(0, 3);
+      if (Array.isArray(parsed.questions)) {
+        const normalized = normalizeClarifyingQuestionsList(
+          parsed.questions,
+          Math.max(8, scope.maxQuestions)
+        );
+        if (normalized.length >= scope.minQuestions) {
+          return { questions: normalized, scope };
+        }
       }
     } catch {
       // Fallback cleanly
     }
   }
 
-  return fallback;
+  return { questions: fallback, scope };
 }
 
 /**
- * Executes the tier-optimized LLM request with Server-Side Smart Model Routing:
- * - Tier 1 (fast / 1 Token): `gemini-2.0-flash`
- * - Tier 2 (interactive / 3 Tokens): `deepseek-chat`
- * - Tier 3 (advanced / 8 Tokens): `gpt-4o` (or `claude-3-5-sonnet`)
+ * Backwards-compatible wrapper returning scope-adaptive clarifying questions array.
+ */
+export async function generateClarifyingQuestionsViaService(
+  ai: GoogleGenAI | null,
+  params: {
+    category: CategoryId;
+    userInput: string;
+    customDomain?: string;
+    uiLang: 'fa' | 'en';
+    threadHistory?: PromptThreadStep[];
+    customApiKey?: string;
+    customerId?: string;
+  }
+): Promise<ClarifyingQuestion[]> {
+  const { questions } = await generateClarifyingInterviewViaService(ai, params);
+  return questions;
+}
+
+/**
+ * Executes GapGPT synthesis with automatic primary -> backup model resilience.
+ * Tier 3 (Master / Specialist) runs a genuine Two-Stage Agentic Pipeline:
+ *   Stage A: Hidden Expert Diagnosis (domain standards, failure modes, implicit constraints)
+ *   Stage B: Master Prompt Construction consuming Stage A diagnostic blueprint
  */
 export async function generateOptimizedPromptViaApi(
   ai: GoogleGenAI | null,
@@ -1104,9 +1477,14 @@ export async function generateOptimizedPromptViaApi(
     targetAI: TargetAIId;
     outputLanguage: OutputLanguageId;
     userInput: string;
+    customDomain?: string;
     clarifications?: Record<string, string>;
     interactiveQA?: InteractiveQAPair[];
     threadHistory?: PromptThreadStep[];
+    previousPrompt?: string;
+    previousOutput?: string;
+    refinementNotes?: string;
+    nextObjective?: string;
     projectId?: string;
     projectTitle?: string;
     parentPromptId?: string;
@@ -1120,6 +1498,12 @@ export async function generateOptimizedPromptViaApi(
     routedModel?: string;
     tierNumber?: number;
     destinationAgent?: string;
+    pipelineStages?: number;
+    errorNotice?: {
+      statusCode: number;
+      messageFa: string;
+      messageEn: string;
+    };
   }
 > {
   const tierRoute = resolveSmartTierModel(
@@ -1145,71 +1529,194 @@ export async function generateOptimizedPromptViaApi(
   }
 
   const payload = buildCompressedGenerationPayload(effectiveParams);
+  const candidateModels = [tierRoute.primaryModel, tierRoute.backupModel].filter(
+    (m, idx, arr) => Boolean(m) && arr.indexOf(m) === idx
+  );
+  const effectiveTimeout = params.timeoutMs ?? 35000;
+  let lastGapError: {
+    statusCode: number;
+    messageFa: string;
+    messageEn: string;
+  } | null = null;
 
-  // 1. Primary Server-Side Smart-Routed Execution via GapGPT OpenAI-Compatible API
-  try {
-    const gapRaw = await callGapGptChatCompletion({
-      model: tierRoute.primaryModel,
-      systemInstruction: payload.systemInstruction,
-      userPrompt: payload.userPrompt,
-      maxTokens: payload.config.maxOutputTokens,
-      temperature: payload.config.temperature,
-      customApiKey: params.customApiKey,
-      customerId: params.customerId,
-      tierLabel: `Tier ${tierRoute.tierNumber} (${tierRoute.mode} -> ${tierRoute.destinationAgent})`,
-      timeoutMs: params.timeoutMs ?? 4500,
-      maxRetries: 1,
-    });
+  for (let modelIdx = 0; modelIdx < candidateModels.length; modelIdx++) {
+    const activeModel = candidateModels[modelIdx];
+    const perModelTimeout =
+      modelIdx === 0
+        ? Math.min(effectiveTimeout, 18000)
+        : Math.min(effectiveTimeout, 12000);
+    try {
+      if (tierRoute.tierNumber === 3) {
+        // STAGE A: Hidden Expert Diagnosis (including any Chain Memory / previousOutput)
+        const stageADiagnosis = await callGapGptChatCompletion({
+          model: activeModel,
+          systemInstruction: TIER3_DIAGNOSIS_SYSTEM_PROMPT,
+          userPrompt: [
+            `Category: ${effectiveParams.category}`,
+            effectiveParams.customDomain?.trim()
+              ? `Custom Specialty: ${effectiveParams.customDomain.trim()}`
+              : '',
+            `Target AI: ${tierRoute.destinationAgent}`,
+            `Output Language: ${effectiveParams.outputLanguage}`,
+            `User Request: ${effectiveParams.userInput.trim()}`,
+            effectiveParams.previousPrompt?.trim()
+              ? `Prior Prompt: ${effectiveParams.previousPrompt.trim().slice(0, 450)}`
+              : '',
+            effectiveParams.previousOutput?.trim()
+              ? `Observed Prior AI Output: ${effectiveParams.previousOutput.trim().slice(0, 900)}`
+              : '',
+            effectiveParams.refinementNotes?.trim()
+              ? `Refinement Notes: ${effectiveParams.refinementNotes.trim()}`
+              : '',
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          maxTokens: 900,
+          temperature: 0.25,
+          customApiKey: params.customApiKey,
+          customerId: params.customerId,
+          tierLabel: `Tier 3 Stage A Diagnosis (${activeModel})`,
+          timeoutMs: perModelTimeout,
+          maxRetries: 0,
+        });
 
-    if (effectiveParams.mode === 'fast') {
-      const directText = stripConversationalFiller(gapRaw);
-      if (directText.length >= 20) {
-        return {
-          ...fallbackPair,
-          id: `prompt-${Date.now()}`,
-          createdAt: new Date().toLocaleDateString('fa-IR'),
-          concisePrompt: directText,
-          comprehensivePrompt: fallbackPair.comprehensivePrompt,
-          routedModel: tierRoute.primaryModel,
-          tierNumber: tierRoute.tierNumber,
-          destinationAgent: tierRoute.destinationAgent,
-        };
+        // STAGE B: Master Prompt Construction consuming Stage A Diagnosis
+        const stageBRaw = await callGapGptChatCompletion({
+          model: activeModel,
+          systemInstruction: payload.systemInstruction,
+          userPrompt: `${payload.userPrompt}\n\n[STAGE_A_EXPERT_DIAGNOSIS]:\n${stageADiagnosis}`,
+          maxTokens: payload.config.maxOutputTokens,
+          temperature: payload.config.temperature,
+          customApiKey: params.customApiKey,
+          customerId: params.customerId,
+          tierLabel: `Tier 3 Stage B Master Construction (${activeModel})`,
+          timeoutMs: perModelTimeout,
+          maxRetries: 0,
+        });
+
+        const parsedB = parseSafeJsonObject(stageBRaw);
+        const cPrompt =
+          parsedB && typeof parsedB.concisePrompt === 'string'
+            ? stripConversationalFiller(parsedB.concisePrompt)
+            : '';
+        const fPrompt =
+          parsedB && typeof parsedB.comprehensivePrompt === 'string'
+            ? stripConversationalFiller(parsedB.comprehensivePrompt)
+            : '';
+
+        if (cPrompt.length >= 25) {
+          return {
+            ...fallbackPair,
+            id: `prompt-${Date.now()}`,
+            createdAt: new Date().toLocaleDateString('fa-IR'),
+            concisePrompt: cPrompt,
+            comprehensivePrompt: fPrompt.length >= 25 ? fPrompt : cPrompt,
+            routedModel: activeModel,
+            tierNumber: 3,
+            destinationAgent: tierRoute.destinationAgent,
+            pipelineStages: 2,
+          };
+        }
+
+        const directTextB = stripConversationalFiller(stageBRaw);
+        const looksLikeRawJsonB =
+          directTextB.startsWith('{') &&
+          /"concisePrompt"\s*:/.test(directTextB);
+        if (directTextB.length >= 25 && !looksLikeRawJsonB) {
+          return {
+            ...fallbackPair,
+            id: `prompt-${Date.now()}`,
+            createdAt: new Date().toLocaleDateString('fa-IR'),
+            concisePrompt: directTextB,
+            comprehensivePrompt: directTextB,
+            routedModel: activeModel,
+            tierNumber: 3,
+            destinationAgent: tierRoute.destinationAgent,
+            pipelineStages: 2,
+          };
+        }
+      } else {
+        // TIER 1 (Single-pass Fast) & TIER 2 (Deep Pro Architectural Synthesis)
+        const gapRaw = await callGapGptChatCompletion({
+          model: activeModel,
+          systemInstruction: payload.systemInstruction,
+          userPrompt: payload.userPrompt,
+          maxTokens: payload.config.maxOutputTokens,
+          temperature: payload.config.temperature,
+          customApiKey: params.customApiKey,
+          customerId: params.customerId,
+          tierLabel: `Tier ${tierRoute.tierNumber} (${tierRoute.mode} -> ${tierRoute.destinationAgent})`,
+          timeoutMs: perModelTimeout,
+          maxRetries: 0,
+        });
+
+        const parsed = parseSafeJsonObject(gapRaw);
+        const cPrompt =
+          parsed && typeof parsed.concisePrompt === 'string'
+            ? stripConversationalFiller(parsed.concisePrompt)
+            : '';
+        const fPrompt =
+          parsed && typeof parsed.comprehensivePrompt === 'string'
+            ? stripConversationalFiller(parsed.comprehensivePrompt)
+            : '';
+
+        if (cPrompt.length >= 20) {
+          return {
+            ...fallbackPair,
+            id: `prompt-${Date.now()}`,
+            createdAt: new Date().toLocaleDateString('fa-IR'),
+            concisePrompt: cPrompt,
+            comprehensivePrompt:
+              fPrompt.length >= 20
+                ? fPrompt
+                : effectiveParams.mode === 'fast'
+                ? fallbackPair.comprehensivePrompt
+                : cPrompt,
+            routedModel: activeModel,
+            tierNumber: tierRoute.tierNumber,
+            destinationAgent: tierRoute.destinationAgent,
+            pipelineStages: 1,
+          };
+        }
+
+        const cleanedText = stripConversationalFiller(gapRaw);
+        const looksLikeRawJsonWrapper =
+          cleanedText.startsWith('{') &&
+          /"concisePrompt"\s*:/.test(cleanedText);
+        if (cleanedText.length >= 20 && !looksLikeRawJsonWrapper) {
+          return {
+            ...fallbackPair,
+            id: `prompt-${Date.now()}`,
+            createdAt: new Date().toLocaleDateString('fa-IR'),
+            concisePrompt: cleanedText,
+            comprehensivePrompt:
+              effectiveParams.mode === 'fast'
+                ? fallbackPair.comprehensivePrompt
+                : cleanedText,
+            routedModel: activeModel,
+            tierNumber: tierRoute.tierNumber,
+            destinationAgent: tierRoute.destinationAgent,
+            pipelineStages: 1,
+          };
+        }
       }
-    } else {
-      const cleanedJson = stripConversationalFiller(gapRaw);
-      try {
-        const parsed = JSON.parse(cleanedJson);
-        if (parsed.concisePrompt && parsed.comprehensivePrompt) {
-          return {
-            ...fallbackPair,
-            id: `prompt-${Date.now()}`,
-            createdAt: new Date().toLocaleDateString('fa-IR'),
-            concisePrompt: stripConversationalFiller(parsed.concisePrompt),
-            comprehensivePrompt: stripConversationalFiller(
-              parsed.comprehensivePrompt
-            ),
-            routedModel: tierRoute.primaryModel,
-            tierNumber: tierRoute.tierNumber,
-            destinationAgent: tierRoute.destinationAgent,
-          };
-        }
-      } catch {
-        if (cleanedJson.length >= 25) {
-          return {
-            ...fallbackPair,
-            id: `prompt-${Date.now()}`,
-            createdAt: new Date().toLocaleDateString('fa-IR'),
-            concisePrompt: cleanedJson,
-            comprehensivePrompt: fallbackPair.comprehensivePrompt,
-            routedModel: tierRoute.primaryModel,
-            tierNumber: tierRoute.tierNumber,
-            destinationAgent: tierRoute.destinationAgent,
-          };
-        }
+    } catch (err) {
+      const code = err instanceof ApiHttpError ? err.statusCode : 502;
+      const raw = err instanceof ApiHttpError ? err.rawResponse : '';
+      const localized = mapGapGptErrorToLocalizedMessage(
+        code,
+        raw,
+        raw !== '{"error":"missing_gapgpt_api_key"}'
+      );
+      lastGapError = {
+        statusCode: code,
+        ...localized,
+      };
+      // If missing key or auth/credit issue, no need to keep hammering backup model
+      if (code === 401 || code === 402 || code === 403) {
+        break;
       }
     }
-  } catch {
-    // Proceed to secondary Gemini SDK or deterministic fallback
   }
 
   // 2. Secondary Execution via GoogleGenAI if configured
@@ -1228,20 +1735,30 @@ export async function generateOptimizedPromptViaApi(
             },
           }),
           new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Generation timeout')), 3000)
+            setTimeout(() => reject(new Error('Generation timeout')), 5000)
           ),
         ]);
 
-        const directText = stripConversationalFiller(response.text || '');
-        if (directText.length >= 20) {
+        const parsed = parseSafeJsonObject(response.text || '');
+        const cPrompt =
+          parsed && typeof parsed.concisePrompt === 'string'
+            ? stripConversationalFiller(parsed.concisePrompt)
+            : stripConversationalFiller(response.text || '');
+        const fPrompt =
+          parsed && typeof parsed.comprehensivePrompt === 'string'
+            ? stripConversationalFiller(parsed.comprehensivePrompt)
+            : fallbackPair.comprehensivePrompt;
+
+        if (cPrompt.length >= 20) {
           return {
             ...fallbackPair,
             id: `prompt-${Date.now()}`,
             createdAt: new Date().toLocaleDateString('fa-IR'),
-            concisePrompt: directText,
-            comprehensivePrompt: fallbackPair.comprehensivePrompt,
+            concisePrompt: cPrompt,
+            comprehensivePrompt: fPrompt,
             routedModel: tierRoute.primaryModel,
             tierNumber: tierRoute.tierNumber,
+            destinationAgent: tierRoute.destinationAgent,
           };
         }
       } else {
@@ -1266,7 +1783,7 @@ export async function generateOptimizedPromptViaApi(
             },
           }),
           new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Generation timeout')), 3000)
+            setTimeout(() => reject(new Error('Generation timeout')), 6000)
           ),
         ]);
 
@@ -1282,6 +1799,7 @@ export async function generateOptimizedPromptViaApi(
             ),
             routedModel: tierRoute.primaryModel,
             tierNumber: tierRoute.tierNumber,
+            destinationAgent: tierRoute.destinationAgent,
           };
         }
       }
@@ -1297,12 +1815,13 @@ export async function generateOptimizedPromptViaApi(
     routedModel: tierRoute.primaryModel,
     tierNumber: tierRoute.tierNumber,
     destinationAgent: tierRoute.destinationAgent,
+    errorNotice: lastGapError || undefined,
   };
 }
 
 /**
  * Streams the generated prompt in real-time progressive chunks via callback (`onChunk`)
- * for Server-Sent Events (SSE) endpoints, eliminating perceived latency.
+ * for Server-Sent Events (SSE) endpoints.
  */
 export async function streamOptimizedPromptViaApi(
   ai: GoogleGenAI | null,
@@ -1313,11 +1832,17 @@ export async function streamOptimizedPromptViaApi(
     routedModel?: string;
     tierNumber?: number;
     destinationAgent?: string;
+    pipelineStages?: number;
+    errorNotice?: {
+      statusCode: number;
+      messageFa: string;
+      messageEn: string;
+    };
   }
 > {
   const finalItem = await generateOptimizedPromptViaApi(ai, {
     ...params,
-    timeoutMs: params.timeoutMs ?? 4000,
+    timeoutMs: params.timeoutMs ?? 35000,
   });
 
   const fullText = finalItem.concisePrompt || '';
@@ -1333,6 +1858,173 @@ export async function streamOptimizedPromptViaApi(
   }
 
   return finalItem;
+}
+
+const SMART_SUGGESTIONS_SYSTEM_PROMPT = `You are a Principal AI Workflow Strategist designing Google AI Studio-style quick suggestion chips.
+Given a user's domain, prompt draft, generated prompt, or observed AI output, propose 4 high-signal, concise, actionable next-step or domain-starter chips.
+Each chip must provide BOTH Persian (labelFa, promptTextFa) and English (labelEn, promptTextEn) text—zero generic fluff, max 8 words in labels, and concrete copy-ready instruction in promptText.
+
+Return ONLY valid JSON matching:
+{"suggestions":[{"id":"s1","categoryTag":"Edge Cases","labelFa":"...","labelEn":"...","promptTextFa":"...","promptTextEn":"..."}]}`;
+
+/**
+ * Generates AI Studio-style bilingual smart suggestion chips (`starter` or `followup`)
+ * via GapGPT Tier 1 (or Gemini), falling back cleanly to deterministic domain suggestions when offline.
+ */
+export async function generateSmartSuggestionsViaService(
+  ai: GoogleGenAI | null,
+  params: {
+    mode: 'starter' | 'followup';
+    category: CategoryId;
+    customDomain?: string;
+    userInput?: string;
+    concisePrompt?: string;
+    previousOutput?: string;
+    targetAI?: TargetAIId;
+    uiLang?: 'fa' | 'en';
+    customApiKey?: string;
+    customerId?: string;
+  }
+): Promise<{
+  suggestions: PromptSuggestionItem[];
+  source: 'gapgpt' | 'gemini' | 'deterministic';
+}> {
+  const deterministic =
+    params.mode === 'starter'
+      ? buildContextAwareStarterSuggestions({
+          category: params.category,
+          customDomain: params.customDomain,
+          uiLang: params.uiLang || 'fa',
+          userInput: params.userInput,
+        })
+      : buildFollowUpPromptSuggestions({
+          category: params.category,
+          customDomain: params.customDomain,
+          userInput: params.userInput || '',
+          concisePrompt: params.concisePrompt || '',
+          previousOutput: params.previousOutput,
+          targetAI: params.targetAI,
+          uiLang: params.uiLang || 'fa',
+        });
+
+  if (
+    params.mode === 'followup' &&
+    !(params.concisePrompt || params.userInput || '').trim()
+  ) {
+    return { suggestions: deterministic, source: 'deterministic' };
+  }
+
+  const tier1Route = resolveSmartTierModel(1, params.targetAI || 'chatgpt');
+  const promptBody = [
+    `SuggestionMode: ${params.mode}`,
+    `Category: ${params.category}`,
+    params.customDomain?.trim()
+      ? `CustomDomain: ${params.customDomain.trim()}`
+      : '',
+    params.userInput?.trim()
+      ? `UserInput: ${params.userInput.trim().slice(0, 320)}`
+      : '',
+    params.concisePrompt?.trim()
+      ? `GeneratedPrompt: ${params.concisePrompt.trim().slice(0, 500)}`
+      : '',
+    params.previousOutput?.trim()
+      ? `ObservedAIOutput: ${params.previousOutput.trim().slice(0, 450)}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const normalizeAiSuggestions = (rawItems: unknown[]): PromptSuggestionItem[] =>
+    rawItems
+      .slice(0, 4)
+      .map((item, idx): PromptSuggestionItem | null => {
+        const obj = (item && typeof item === 'object' ? item : {}) as Record<
+          string,
+          unknown
+        >;
+        const labelFa =
+          typeof obj.labelFa === 'string' ? obj.labelFa.trim() : '';
+        const labelEn =
+          typeof obj.labelEn === 'string' ? obj.labelEn.trim() : '';
+        const promptTextFa =
+          typeof obj.promptTextFa === 'string' ? obj.promptTextFa.trim() : '';
+        const promptTextEn =
+          typeof obj.promptTextEn === 'string' ? obj.promptTextEn.trim() : '';
+        if (!labelFa || !labelEn || (!promptTextFa && !promptTextEn)) {
+          return null;
+        }
+        return {
+          id:
+            typeof obj.id === 'string' && obj.id.trim()
+              ? obj.id.trim()
+              : `ai-${params.mode}-${idx + 1}`,
+          kind: params.mode,
+          categoryTag:
+            typeof obj.categoryTag === 'string'
+              ? obj.categoryTag.trim()
+              : undefined,
+          labelFa,
+          labelEn,
+          promptTextFa: promptTextFa || promptTextEn,
+          promptTextEn: promptTextEn || promptTextFa,
+        };
+      })
+      .filter((s): s is PromptSuggestionItem => s !== null);
+
+  try {
+    const raw = await callGapGptChatCompletion({
+      model: tier1Route.primaryModel,
+      systemInstruction: SMART_SUGGESTIONS_SYSTEM_PROMPT,
+      userPrompt: promptBody,
+      maxTokens: 550,
+      temperature: 0.35,
+      customApiKey: params.customApiKey,
+      customerId: params.customerId,
+      tierLabel: `Smart Suggestions (${tier1Route.primaryModel})`,
+      timeoutMs: 9000,
+      maxRetries: 0,
+    });
+    const parsed = parseSafeJsonObject(raw);
+    if (parsed && Array.isArray(parsed.suggestions)) {
+      const normalized = normalizeAiSuggestions(parsed.suggestions);
+      if (normalized.length >= 2) {
+        return { suggestions: normalized, source: 'gapgpt' };
+      }
+    }
+  } catch {
+    // Fallback cleanly to Gemini or deterministic suggestions
+  }
+
+  if (ai) {
+    try {
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: promptBody,
+          config: {
+            systemInstruction: SMART_SUGGESTIONS_SYSTEM_PROMPT,
+            maxOutputTokens: 550,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            responseMimeType: 'application/json',
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Suggestions timeout')), 4000)
+        ),
+      ]);
+      const parsed = parseSafeJsonObject(response.text || '');
+      if (parsed && Array.isArray(parsed.suggestions)) {
+        const normalized = normalizeAiSuggestions(parsed.suggestions);
+        if (normalized.length >= 2) {
+          return { suggestions: normalized, source: 'gemini' };
+        }
+      }
+    } catch {
+      // Fallback cleanly
+    }
+  }
+
+  return { suggestions: deterministic, source: 'deterministic' };
 }
 
 /**

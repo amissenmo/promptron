@@ -35,12 +35,12 @@ export const TripleModelShowcase: React.FC<TripleModelShowcaseProps> = ({
   }[] = [
     {
       id: 'fast',
-      badgeFa: '۱ توکن • فوق‌سریع',
-      badgeEn: '1 Token • Instant',
-      titleFa: 'مدل ۱: سریع (Fast)',
+      badgeFa: '۱ توکن · سریع',
+      badgeEn: '1 Token · Fast',
+      titleFa: 'مدل ۱: سریع',
       titleEn: 'Model 1: Fast',
-      descFa: 'حذف حاشیه‌ها و تبدیل فوری به دستور مستقیم و آماده کپی با حداقل مصرف توکن.',
-      descEn: 'Zero filler. Converts raw input into a direct, high-signal prompt immediately.',
+      descFa: 'پرامپت مستقیم و آماده کپی با حداقل مصرف توکن.',
+      descEn: 'Direct, zero-filler prompt with minimal token cost.',
       transformedFa:
         'Act as a Senior Excel Specialist. Provide exact copy-ready formulas (SUMIFS, Net Margin %) and a 4-column table to calculate monthly store revenue, expenses, and net profit.',
       transformedEn:
@@ -51,12 +51,12 @@ export const TripleModelShowcase: React.FC<TripleModelShowcaseProps> = ({
     },
     {
       id: 'interactive',
-      badgeFa: '۳ توکن • شخصی‌سازی هوشمند',
-      badgeEn: '3 Tokens • Tailored Q&A',
-      titleFa: 'مدل ۲: تعاملی (Interactive)',
+      badgeFa: '۳ توکن · تعاملی',
+      badgeEn: '3 Tokens · Q&A',
+      titleFa: 'مدل ۲: تعاملی',
       titleEn: 'Model 2: Interactive',
-      descFa: 'ابتدا ۲ سوال هدفمند درباره ابزار و جزئیات می‌پرسد و سپس پرامپت دقیق می‌سازد.',
-      descEn: 'Asks 2 clarifying questions first (tool & depth) to tailor the exact prompt.',
+      descFa: 'با پرسش‌های هدفمند پرامپت را دقیقاً شخصی‌سازی می‌کند.',
+      descEn: 'Asks targeted clarifying questions to tailor your prompt.',
       transformedFa:
         'پرسش ۱: اکسل یا گوگل شیت؟ [اکسل] | پرسش ۲: نوع خروجی؟ [داشبورد + نمودار]\n← خروجی: پرامپت ساختاریافته ویژه Microsoft Excel به همراه فرمول XLOOKUP و راهنمای ساخت نمودار ستونی خودکار.',
       transformedEn:
@@ -67,12 +67,12 @@ export const TripleModelShowcase: React.FC<TripleModelShowcaseProps> = ({
     },
     {
       id: 'advanced',
-      badgeFa: '۸ توکن • معماری ایجنت',
-      badgeEn: '8 Tokens • Agentic',
-      titleFa: 'مدل ۳: ایجنت (Agentic)',
+      badgeFa: '۸ توکن · ایجنت',
+      badgeEn: '8 Tokens · Agentic',
+      titleFa: 'مدل ۳: ایجنت',
       titleEn: 'Model 3: Agentic',
-      descFa: 'ساخت سیستم‌پرامپت چندمرحله‌ای شامل نقش ارشد، قوانین اعتبارسنجی و قالب خروجی استاندارد.',
-      descEn: 'Multi-step autonomous agent prompt with persona, validation rules, and output schema.',
+      descFa: 'سیستم‌پرامپت چندمرحله‌ای با نقش تخصصی و قالب خروجی.',
+      descEn: 'Multi-step agent prompt with role, guardrails, and schema.',
       transformedFa:
         '[Role: CFO & Financial Modeler] → [Step 1: Data Schema & COGS Breakdown] → [Step 2: Automated Formulas & Error Guards (IFERROR)] → [Step 3: Executive P&L Dashboard & Sensitivity Analysis].',
       transformedEn:
@@ -90,42 +90,40 @@ export const TripleModelShowcase: React.FC<TripleModelShowcaseProps> = ({
           ? 'مقایسه نحوه عملکرد ۳ مدل مهندسی پرامپت'
           : 'Triple Model Transformation Showcase'
       }
-      className="mt-6 bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-5 sm:p-6 transition-all"
+      className="mt-5 sm:mt-6 bg-white dark:bg-gray-900 rounded-2xl sm:rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-3.5 sm:p-5 md:p-6 transition-all"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-display text-sm sm:text-base font-bold text-[#1F1F1F] dark:text-white">
-              {isFa
-                ? 'مقایسه خروجی ۳ مدل پلتفرم بر روی یک درخواست ساده'
-                : 'How the 3 Models Transform a Simple Request'}
+              {isFa ? 'مقایسه ۳ مدل پرامپت‌نویسی' : '3 Prompt Models Compared'}
             </h2>
             <span className="px-2.5 py-0.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 text-[11px] font-semibold text-[#5F6368] dark:text-gray-300">
               {isFa
-                ? `ورودی نمونه: «${sampleRawFa}»`
-                : `Sample Input: "${sampleRawEn}"`}
+                ? `نمونه: «${sampleRawFa}»`
+                : `Sample: "${sampleRawEn}"`}
             </span>
           </div>
           <p className="text-xs text-[#5F6368] dark:text-gray-400 mt-1">
             {isFa
-              ? 'ببینید یک خواسته کوتاه چگونه در هر یک از ۳ سطح «سریع»، «تعاملی» و «ایجنت» بهینه‌سازی می‌شود:'
-              : 'See how a single raw idea transforms across Fast, Interactive, and Agentic tiers:'}
+              ? 'خروجی یک درخواست ساده در سطوح سریع، تعاملی و ایجنت:'
+              : 'How one request transforms across Fast, Interactive, and Agentic:'}
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-semibold text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white cursor-pointer"
+          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-semibold text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white whitespace-nowrap cursor-pointer"
         >
           <span>
             {expanded
               ? isFa
-                ? 'جمع کردن راهنما'
-                : 'Hide Comparison'
+                ? 'بستن'
+                : 'Hide'
               : isFa
-              ? 'مشاهده مقایسه ۳ مدل'
-              : 'Show 3-Model Showcase'}
+              ? 'مقایسه ۳ مدل'
+              : 'Compare'}
           </span>
           {expanded ? (
             <ChevronUp className="w-3.5 h-3.5" />
@@ -197,11 +195,11 @@ export const TripleModelShowcase: React.FC<TripleModelShowcaseProps> = ({
                   <span>
                     {isActive
                       ? isFa
-                        ? 'مدل انتخاب‌شده فعلی'
-                        : 'Currently Selected'
+                        ? 'انتخاب شده'
+                        : 'Selected'
                       : isFa
-                      ? 'انتخاب و تست این مدل'
-                      : 'Select & Try This Model'}
+                      ? 'تست این مدل'
+                      : 'Try Model'}
                   </span>
                   {!isActive &&
                     (isFa ? (

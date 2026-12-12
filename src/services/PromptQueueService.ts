@@ -22,11 +22,14 @@ export interface PromptGenerationJobPayload {
   targetAI: TargetAIId;
   outputLanguage: OutputLanguageId;
   userInput: string;
+  customDomain?: string;
   clarifications?: Record<string, string>;
   interactiveQA?: InteractiveQAPair[];
-  threadHistory?: Array<
-    Pick<PromptThreadStep, 'id' | 'title' | 'userInput' | 'concisePrompt'>
-  >;
+  threadHistory?: PromptThreadStep[];
+  previousPrompt?: string;
+  previousOutput?: string;
+  refinementNotes?: string;
+  nextObjective?: string;
   projectId?: string;
   projectTitle?: string;
   parentPromptId?: string;

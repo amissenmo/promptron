@@ -40,7 +40,7 @@ import { CATEGORIES, PROMPT_MODES } from '../data/translations';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
-  supportTicketSchema,
+  getSupportTicketSchema,
   SupportTicketFormValues,
 } from '../utils/validationSchemas';
 
@@ -139,13 +139,25 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
   const [ticketAttachment, setTicketAttachment] = useState('');
   const [ticketAttachmentName, setTicketAttachmentName] = useState('');
 
+  const localizedTicketSchema = React.useMemo(
+    () => getSupportTicketSchema(uiLang),
+    [uiLang]
+  );
+
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+
+  React.useEffect(() => {
+    setAvatarLoadError(false);
+  }, [user?.photoUrl]);
+
   const {
     register: registerTicket,
     handleSubmit: handleTicketFormSubmit,
     reset: resetTicketForm,
+    clearErrors: clearTicketErrors,
     formState: { errors: ticketErrors },
   } = useForm<SupportTicketFormValues>({
-    resolver: zodResolver(supportTicketSchema),
+    resolver: zodResolver(localizedTicketSchema),
     mode: 'onTouched',
     defaultValues: {
       title: '',
@@ -157,6 +169,10 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
       messageText: '',
     },
   });
+
+  React.useEffect(() => {
+    clearTicketErrors();
+  }, [uiLang, clearTicketErrors]);
 
   // Reply Ticket State
   const [replyText, setReplyText] = useState('');
@@ -193,24 +209,20 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
           <div className="w-14 h-14 rounded-2xl bg-[#E8F0FE] text-[#1A73E8] flex items-center justify-center mx-auto mb-4">
             <UserCheck className="w-7 h-7" />
           </div>
-          <h2 className="font-display text-xl sm:text-2xl font-bold text-[#1F1F1F]">
-            {isFa
-              ? 'ورود به پنل کاربری اختصاصی'
-              : 'Sign In to Your User Dashboard'}
+          <h2 className="font-display text-lg sm:text-xl font-bold text-[#1F1F1F]">
+            {isFa ? 'ورود به حساب کاربری' : 'Sign In to Your Dashboard'}
           </h2>
-          <p className="text-xs sm:text-sm text-[#5F6368] mt-2 max-w-md mx-auto leading-relaxed">
+          <p className="text-xs sm:text-sm text-[#5F6368] mt-1.5 max-w-sm mx-auto leading-relaxed">
             {isFa
-              ? 'برای مشاهده مدت اعتبار باقیمانده، سوابق خریدها و فیش‌های واریزی، ارسال تیکت پشتیبانی و مدیریت پرامپت‌های خود وارد حساب شوید.'
-              : 'Sign in to inspect your remaining validity days, order receipts, support tickets, and saved prompts.'}
+              ? 'مدیریت توکن‌ها، آرشیو پرامپت‌ها، فیش‌های واریزی و تیکت‌های پشتیبانی.'
+              : 'Manage your tokens, saved prompts, receipts, and support tickets.'}
           </p>
           <button
             type="button"
             onClick={onRequireLogin}
-            className="mt-6 px-6 py-3 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-sm font-bold transition-colors cursor-pointer"
+            className="mt-5 px-6 py-2.5 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
           >
-            {isFa
-              ? 'ورود یا ثبت‌نام رایگان (+۱۰ توکن)'
-              : 'Sign In / Create Free Account'}
+            {isFa ? 'ورود / ثبت‌نام (+۱۰ توکن)' : 'Sign In / Sign Up (+10 Tokens)'}
           </button>
         </div>
       </div>
@@ -226,36 +238,36 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
   }[] = [
     {
       id: 'overview',
-      labelFa: 'خلاصه وضعیت و اعتبار',
-      labelEn: 'Overview & Validity',
-      icon: <LayoutDashboard className="w-4 h-4" />,
+      labelFa: 'خلاصه حساب',
+      labelEn: 'Overview',
+      icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'prompts',
       labelFa: 'پرامپت‌های من',
       labelEn: 'My Prompts',
-      icon: <BookOpen className="w-4 h-4" />,
+      icon: <BookOpen className="w-4 h-4 shrink-0" />,
       badge: prompts.length,
     },
     {
       id: 'orders',
-      labelFa: 'خریدها و تراکنش‌های مالی',
-      labelEn: 'Orders & Receipts',
-      icon: <CreditCard className="w-4 h-4" />,
+      labelFa: 'تراکنش‌ها',
+      labelEn: 'Billing',
+      icon: <CreditCard className="w-4 h-4 shrink-0" />,
       badge: orders.length,
     },
     {
       id: 'tickets',
-      labelFa: 'پشتیبانی و ارسال تیکت',
-      labelEn: 'Support Tickets',
-      icon: <MessageSquare className="w-4 h-4" />,
+      labelFa: 'پشتیبانی',
+      labelEn: 'Support',
+      icon: <MessageSquare className="w-4 h-4 shrink-0" />,
       badge: tickets.length,
     },
     {
       id: 'profile',
-      labelFa: 'ویرایش اطلاعات و رمز عبور',
-      labelEn: 'Profile & Security',
-      icon: <UserCheck className="w-4 h-4" />,
+      labelFa: 'پروفایل',
+      labelEn: 'Profile',
+      icon: <UserCheck className="w-4 h-4 shrink-0" />,
     },
   ];
 
@@ -356,52 +368,65 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
   );
 
   return (
-    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-8 pb-20">
-      <div className="flex flex-col lg:flex-row gap-6 items-start">
+    <div className="max-w-[1280px] mx-auto px-3 sm:px-6 pt-6 sm:pt-8 pb-20">
+      <div className="flex flex-col lg:flex-row gap-5 sm:gap-6 items-start">
         {/* Clean Right-Side Sidebar Navigation (RTL) */}
         <aside
           aria-label={isFa ? 'منوی پنل کاربری' : 'User Dashboard Navigation'}
-          className="w-full lg:w-72 shrink-0 bg-white rounded-3xl border border-[#E2E8F0] m3-card-shadow p-5 lg:sticky lg:top-24"
+          className="w-full lg:w-72 shrink-0 bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-4 sm:p-5 lg:sticky lg:top-24"
         >
           {/* User Identity Header inside Sidebar */}
-          <div className="flex items-center gap-3 pb-4 mb-4 border-b border-[#F1F3F4]">
-            <div className="w-11 h-11 rounded-2xl bg-[#1A73E8] text-white flex items-center justify-center font-display text-base font-bold uppercase shrink-0">
-              {user.fullName.charAt(0)}
+          <div className="flex items-center gap-3 pb-4 mb-4 border-b border-[#F1F3F4] dark:border-gray-800">
+            <div className="w-11 h-11 rounded-2xl bg-[#1A73E8] text-white flex items-center justify-center font-display text-base font-bold uppercase shrink-0 overflow-hidden">
+              {user.photoUrl && !avatarLoadError ? (
+                <img
+                  src={user.photoUrl}
+                  alt={user.fullName}
+                  data-testid="dashboard-user-avatar"
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarLoadError(true)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                user.fullName.charAt(0)
+              )}
             </div>
             <div className="min-w-0">
-              <h1 className="font-display text-sm sm:text-base font-bold text-[#1F1F1F] truncate">
+              <h1 className="font-display text-sm sm:text-base font-bold text-[#1F1F1F] dark:text-white truncate">
                 {user.fullName}
               </h1>
-              <p className="text-[11px] text-[#5F6368] truncate font-mono" dir="ltr">
+              <p className="text-[11px] text-[#5F6368] dark:text-gray-400 truncate font-mono" dir="ltr">
                 @{user.username}
               </p>
             </div>
           </div>
 
-          {/* Vertical Sidebar Links on Desktop / Clean Segmented Grid on Mobile */}
-          <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1.5">
+          {/* Vertical Sidebar Links on Desktop / Clean 2-Col Grid on Mobile (Zero Truncation) */}
+          <nav
+            data-testid="user-dashboard-tabs"
+            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1.5"
+          >
             {subTabs.map((tab) => {
               const active = subTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
+                  data-testid={`dashboard-tab-${tab.id}`}
                   onClick={() => setSubTab(tab.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`w-full min-h-[42px] sm:min-h-0 flex items-center justify-between gap-1.5 px-3 py-2.5 rounded-2xl text-xs sm:text-[13px] font-bold transition-all cursor-pointer whitespace-nowrap ${
                     active
-                      ? 'bg-[#E8F0FE] text-[#1A73E8]'
-                      : 'text-[#5F6368] hover:text-[#1F1F1F] hover:bg-[#F8FAFD]'
+                      ? 'bg-[#E8F0FE] dark:bg-blue-950/70 text-[#1A73E8] dark:text-blue-300'
+                      : 'text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white hover:bg-[#F8FAFD] dark:hover:bg-gray-800'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-2.5 truncate">
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
                     {tab.icon}
-                    <span className="truncate">
-                      {isFa ? tab.labelFa : tab.labelEn}
-                    </span>
+                    <span>{isFa ? tab.labelFa : tab.labelEn}</span>
                   </span>
                   {typeof tab.badge === 'number' && (
                     <span
-                      className={`text-[11px] font-mono tabular-nums ${
+                      className={`text-[11px] font-mono tabular-nums shrink-0 ${
                         active ? 'text-[#1A73E8]' : 'text-[#5F6368]'
                       }`}
                     >
@@ -414,18 +439,15 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
           </nav>
 
           {/* Upgrade / Buy Tokens Action inside Sidebar */}
-          <div className="mt-5 pt-4 border-t border-[#F1F3F4]">
+          <div className="mt-4 pt-3.5 border-t border-[#F1F3F4]">
             <button
               type="button"
+              data-testid="dashboard-topup-btn"
               onClick={onGoToPricing}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-bold transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold whitespace-nowrap transition-colors cursor-pointer"
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>
-                {isFa
-                  ? 'افزایش اعتبار / خرید بسته'
-                  : 'Buy Token Package'}
-              </span>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>{isFa ? 'شارژ توکن' : 'Top Up'}</span>
             </button>
           </div>
         </aside>
@@ -444,12 +466,12 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <span className="text-xs font-bold text-[#5F6368]">
-                        {isFa ? 'موجودی توکن باقیمانده' : 'Tokens Remaining'}
+                        {isFa ? 'موجودی توکن' : 'Token Balance'}
                       </span>
                       <div className="font-display text-3xl sm:text-4xl font-bold text-[#1F1F1F] mt-2 tabular-nums">
                         {formatNum(user.tokens)}{' '}
                         <span className="text-sm font-bold text-[#B06000]">
-                          {isFa ? 'توکن فعال' : 'Tokens'}
+                          {isFa ? 'توکن' : 'Tokens'}
                         </span>
                       </div>
                     </div>
@@ -457,16 +479,14 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                       <Coins className="w-6 h-6" />
                     </div>
                   </div>
-                  <div className="mt-5 pt-4 border-t border-[#F1F3F4] flex items-center justify-between text-xs">
+                  <div className="mt-5 pt-4 border-t border-[#F1F3F4] flex items-center justify-between gap-2 text-xs">
                     <span className="text-[#5F6368]">
-                      {isFa
-                        ? 'قابل استفاده در هر ۳ حالت سریع، تعاملی و پیشرفته'
-                        : 'Ready for Fast, Interactive & Advanced modes'}
+                      {isFa ? 'سریع، تعاملی و پیشرفته' : 'All prompt modes'}
                     </span>
                     <button
                       type="button"
                       onClick={onGoToPricing}
-                      className="font-bold text-[#1A73E8] hover:underline cursor-pointer shrink-0"
+                      className="font-bold text-[#1A73E8] hover:underline cursor-pointer shrink-0 whitespace-nowrap"
                     >
                       {isFa ? '+ شارژ توکن' : '+ Top Up'}
                     </button>
@@ -478,14 +498,12 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                   <div className="flex items-start justify-between gap-4">
                     <div>
                       <span className="text-xs font-bold text-[#5F6368]">
-                        {isFa
-                          ? 'مدت اعتبار باقیمانده اشتراک'
-                          : 'Subscription Days Remaining'}
+                        {isFa ? 'اعتبار اشتراک' : 'Plan Validity'}
                       </span>
                       <div className="font-display text-3xl sm:text-4xl font-bold text-[#1F1F1F] mt-2 tabular-nums">
                         {formatNum(user.remainingDays)}{' '}
                         <span className="text-sm font-bold text-[#1A73E8]">
-                          {isFa ? 'روز اعتبار' : 'Days Left'}
+                          {isFa ? 'روز' : 'Days'}
                         </span>
                       </div>
                       <p className="text-xs text-[#5F6368] mt-1">
@@ -517,7 +535,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                       <BookOpen className="w-5 h-5" />
                     </div>
                     <div className="text-xs font-semibold text-[#5F6368]">
-                      {isFa ? 'آرشیو پرامپت‌های من' : 'Saved & Generated Prompts'}
+                      {isFa ? 'پرامپت‌های من' : 'My Prompts'}
                     </div>
                     <div className="font-display text-2xl font-bold text-[#1F1F1F] mt-1 tabular-nums">
                       {formatNum(prompts.length)}
@@ -528,7 +546,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                     onClick={() => setSubTab('prompts')}
                     className="mt-4 text-start text-xs font-bold text-[#1A73E8] hover:underline cursor-pointer"
                   >
-                    {isFa ? 'مشاهده پرامپت‌های من ←' : 'Open My Prompts →'}
+                    {isFa ? 'مشاهده ←' : 'Open →'}
                   </button>
                 </div>
 
@@ -538,7 +556,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                       <CreditCard className="w-5 h-5" />
                     </div>
                     <div className="text-xs font-semibold text-[#5F6368]">
-                      {isFa ? 'سفارش‌ها و فیش‌های واریزی' : 'Orders & Payment Receipts'}
+                      {isFa ? 'تراکنش‌ها و فیش‌ها' : 'Billing & Receipts'}
                     </div>
                     <div className="font-display text-2xl font-bold text-[#1F1F1F] mt-1 tabular-nums">
                       {formatNum(orders.length)}
@@ -549,7 +567,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                     onClick={() => setSubTab('orders')}
                     className="mt-4 text-start text-xs font-bold text-[#1A73E8] hover:underline cursor-pointer"
                   >
-                    {isFa ? 'پیگیری وضعیت فیش‌ها ←' : 'Track Receipts →'}
+                    {isFa ? 'پیگیری ←' : 'Track →'}
                   </button>
                 </div>
 
@@ -559,7 +577,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                       <MessageSquare className="w-5 h-5" />
                     </div>
                     <div className="text-xs font-semibold text-[#5F6368]">
-                      {isFa ? 'تیکت‌های پشتیبانی' : 'Support Tickets'}
+                      {isFa ? 'پشتیبانی' : 'Support'}
                     </div>
                     <div className="font-display text-2xl font-bold text-[#1F1F1F] mt-1 tabular-nums">
                       {formatNum(tickets.length)}
@@ -570,7 +588,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                     onClick={() => setSubTab('tickets')}
                     className="mt-4 text-start text-xs font-bold text-[#1A73E8] hover:underline cursor-pointer"
                   >
-                    {isFa ? 'مشاهده و ارسال تیکت ←' : 'Open Support Center →'}
+                    {isFa ? 'تیکت‌ها ←' : 'Tickets →'}
                   </button>
                 </div>
               </div>
@@ -580,16 +598,14 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                 <div className="bg-white rounded-3xl border border-[#E2E8F0] m3-card-shadow p-6">
                   <div className="flex items-center justify-between mb-4">
                     <h2 className="text-sm font-bold text-[#1F1F1F]">
-                      {isFa
-                        ? 'آخرین سفارش‌ها و فیش‌های واریزی'
-                        : 'Recent Orders & Receipts'}
+                      {isFa ? 'آخرین تراکنش‌ها' : 'Recent Billing'}
                     </h2>
                     <button
                       type="button"
                       onClick={() => setSubTab('orders')}
-                      className="text-xs font-semibold text-[#1A73E8] hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-[#1A73E8] hover:underline cursor-pointer whitespace-nowrap"
                     >
-                      {isFa ? 'مشاهده همه' : 'View All'}
+                      {isFa ? 'همه' : 'View All'}
                     </button>
                   </div>
                   {orders.length === 0 ? (
@@ -603,18 +619,18 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                       {orders.slice(0, 3).map((ord) => (
                         <div
                           key={ord.id}
-                          className="p-3.5 rounded-2xl bg-[#F8FAFD] border border-[#E2E8F0] flex items-center justify-between gap-2"
+                          className="p-3.5 rounded-2xl bg-[#F8FAFD] border border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 sm:gap-2"
                         >
-                          <div>
-                            <div className="text-xs font-bold text-[#1F1F1F]">
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-[#1F1F1F] break-words">
                               {isFa ? ord.packageTitleFa : ord.packageTitleEn}
                             </div>
-                            <div className="text-[11px] text-[#5F6368] mt-0.5 tabular-nums">
+                            <div className="text-[11px] text-[#5F6368] mt-0.5 tabular-nums break-words">
                               #{ord.id} · {ord.paymentDateTime}
                             </div>
                           </div>
                           <span
-                            className={`text-xs font-bold ${
+                            className={`text-xs font-bold whitespace-nowrap shrink-0 ${
                               ord.status === 'approved'
                                 ? 'text-[#1E8E3E]'
                                 : ord.status === 'rejected'
@@ -1013,7 +1029,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                         <div className="text-[11px] font-bold text-[#1A73E8] dark:text-blue-400 mb-1 flex items-center gap-1">
                           <Layers className="w-3 h-3" />
                           <span>
-                            {item.projectTitle} (گام{' '}
+                            {item.projectTitle} ({isFa ? 'گام' : 'Step'}{' '}
                             {formatNum(item.stepNumber || 1)})
                           </span>
                         </div>
@@ -1120,21 +1136,21 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
             <div>
               <h2 className="text-base sm:text-lg font-bold text-[#1F1F1F]">
                 {isFa
-                  ? 'سفارش‌ها و فیش‌های واریزی ثبت‌شده'
-                  : 'Submitted Package Orders & Payment Receipts'}
+                  ? 'تراکنش‌ها و فیش‌های پرداختی'
+                  : 'Billing & Payment Receipts'}
               </h2>
               <p className="text-xs text-[#5F6368] mt-0.5">
                 {isFa
-                  ? 'وضعیت تایید فیش‌های بانکی و بسته‌های اعتباری خریداری‌شده توسط شما'
-                  : 'Track verification status of your uploaded bank transfer receipts'}
+                  ? 'وضعیت تایید فیش‌های بانکی شما'
+                  : 'Status of your uploaded bank receipts'}
               </p>
             </div>
             <button
               type="button"
               onClick={onGoToPricing}
-              className="px-4 py-2 rounded-full bg-[#1A73E8] text-white text-xs font-bold cursor-pointer"
+              className="px-4 py-2 rounded-full bg-[#1A73E8] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
             >
-              {isFa ? '+ خرید بسته جدید و ثبت فیش' : '+ Buy New Package'}
+              {isFa ? '+ شارژ توکن' : '+ Top Up'}
             </button>
           </div>
 
@@ -1145,27 +1161,27 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                 : 'You have not submitted any payment receipts yet.'}
             </div>
           ) : (
-            <div className="space-y-3.5">
+            <div className="space-y-3">
               {orders.map((ord) => (
                 <div
                   key={ord.id}
-                  className="p-4 sm:p-5 rounded-2xl bg-[#F8FAFD] border border-[#E2E8F0] flex flex-wrap items-center justify-between gap-4"
+                  className="p-3.5 sm:p-5 rounded-2xl bg-[#F8FAFD] border border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4"
                 >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       <span className="font-mono text-xs font-bold text-[#1A73E8]">
                         #{ord.id}
                       </span>
-                      <span className="text-sm font-bold text-[#1F1F1F]">
+                      <span className="text-xs sm:text-sm font-bold text-[#1F1F1F]">
                         {isFa ? ord.packageTitleFa : ord.packageTitleEn}
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#E8F0FE] text-[#1A73E8] text-[11px] font-bold">
+                      <span className="px-2.5 py-0.5 rounded-full bg-[#E8F0FE] text-[#1A73E8] text-[11px] font-bold whitespace-nowrap tabular-nums">
                         +{formatNum(ord.tokens)} {isFa ? 'توکن' : 'Tokens'} /{' '}
                         {formatNum(ord.durationDays)} {isFa ? 'روز' : 'Days'}
                       </span>
                     </div>
 
-                    <div className="text-xs text-[#5F6368]">
+                    <div className="text-[11px] sm:text-xs text-[#5F6368] break-words leading-relaxed">
                       {isFa
                         ? `مبلغ: ${formatNum(ord.amountToman)} تومان | کد پیگیری: ${ord.trackingCode} | کارت: ****${ord.cardLast4} | تاریخ: ${ord.paymentDateTime}`
                         : `Amount: ${formatNum(ord.amountToman)} Toman | Ref: ${ord.trackingCode} | Card: ****${ord.cardLast4} | Date: ${ord.paymentDateTime}`}
@@ -1180,34 +1196,34 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => setLightboxImage(ord.receiptImageDataUrl)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white border border-[#E2E8F0] hover:border-[#1A73E8] text-xs font-semibold text-[#1A73E8] cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full bg-white border border-[#E2E8F0] hover:border-[#1A73E8] text-xs font-semibold text-[#1A73E8] whitespace-nowrap cursor-pointer"
                     >
-                      <FileImage className="w-3.5 h-3.5" />
+                      <FileImage className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        {isFa ? 'مشاهده تصویر فیش' : 'View Receipt Image'}
+                        {isFa ? 'مشاهده فیش' : 'View Receipt'}
                       </span>
                     </button>
 
                     {ord.status === 'pending' && (
-                      <span className="px-3.5 py-2 rounded-full bg-[#FEF7E0] border border-[#FDE293] text-[#B06000] text-xs font-bold">
+                      <span className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full bg-[#FEF7E0] border border-[#FDE293] text-[#B06000] text-xs font-bold whitespace-nowrap">
                         {isFa
-                          ? '🟡 در انتظار بررسی ادمین'
-                          : '🟡 Pending Admin Approval'}
+                          ? '🟡 در انتظار بررسی'
+                          : '🟡 Pending Approval'}
                       </span>
                     )}
                     {ord.status === 'approved' && (
-                      <span className="px-3.5 py-2 rounded-full bg-[#E6F4EA] border border-[#CEEAD6] text-[#1E8E3E] text-xs font-bold">
+                      <span className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full bg-[#E6F4EA] border border-[#CEEAD6] text-[#1E8E3E] text-xs font-bold whitespace-nowrap">
                         {isFa
-                          ? '🟢 تایید شده و فعال‌شده'
+                          ? '🟢 تایید و فعال‌شده'
                           : '🟢 Approved & Active'}
                       </span>
                     )}
                     {ord.status === 'rejected' && (
-                      <span className="px-3.5 py-2 rounded-full bg-[#FCE8E6] border border-[#FAD2CF] text-[#D93025] text-xs font-bold">
+                      <span className="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-full bg-[#FCE8E6] border border-[#FAD2CF] text-[#D93025] text-xs font-bold whitespace-nowrap">
                         {isFa ? '🔴 رد شده' : '🔴 Rejected'}
                       </span>
                     )}
@@ -1228,14 +1244,12 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
           <div className="bg-white rounded-3xl border border-[#E2E8F0] m3-card-shadow p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-[#1F1F1F]">
-                {isFa
-                  ? 'مرکز پشتیبانی و تیکت‌های من'
-                  : 'Support Center & Tickets'}
+                {isFa ? 'پشتیبانی و تیکت‌ها' : 'Support Tickets'}
               </h2>
               <p className="text-xs text-[#5F6368] mt-0.5">
                 {isFa
-                  ? 'ارسال مستقیم تیکت همراه با تصویر پیوست به تیم پشتیبانی و مدیریت'
-                  : 'Send tickets with image attachments directly to our support team'}
+                  ? 'ارسال تیکت مستقیم با قابلیت پیوست تصویر'
+                  : 'Message our team with optional image attachments'}
               </p>
             </div>
             <button
@@ -1738,7 +1752,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
             className="bg-white rounded-3xl border border-[#E2E8F0] m3-card-shadow p-6 space-y-4"
           >
             <h3 className="text-base font-bold text-[#1F1F1F]">
-              {isFa ? 'ویرایش مشخصات فردی' : 'Edit Profile Information'}
+              {isFa ? 'اطلاعات پروفایل' : 'Profile Details'}
             </h3>
 
             <div>
@@ -1768,7 +1782,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
-                  {isFa ? 'شماره موبایل' : 'Mobile Phone'}
+                  {isFa ? 'شماره موبایل' : 'Mobile'}
                 </label>
                 <input
                   type="text"
@@ -1782,7 +1796,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
 
             <div>
               <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
-                {isFa ? 'آدرس ایمیل' : 'Email Address'}
+                {isFa ? 'ایمیل' : 'Email'}
               </label>
               <input
                 type="email"
@@ -1795,9 +1809,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
 
             <div>
               <label className="block text-xs font-bold text-[#1F1F1F] mb-1">
-                {isFa
-                  ? 'شغل و حوزه تخصصی (برای شخصی‌سازی پرامپت‌ها)'
-                  : 'Role & Domain Bio'}
+                {isFa ? 'حوزه تخصصی' : 'Role / Specialty'}
               </label>
               <textarea
                 rows={2}
@@ -1828,7 +1840,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
               type="submit"
               className="w-full py-2.5 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold cursor-pointer"
             >
-              {isFa ? 'ذخیره تغییرات پروفایل' : 'Save Profile Changes'}
+              {isFa ? 'ذخیره تغییرات' : 'Save Changes'}
             </button>
           </form>
 
@@ -1853,7 +1865,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
             <div className="flex items-center gap-2">
               <Lock className="w-4 h-4 text-[#1A73E8]" />
               <h3 className="text-base font-bold text-[#1F1F1F]">
-                {isFa ? 'تغییر رمز عبور حساب کاربری' : 'Change Account Password'}
+                {isFa ? 'تغییر رمز عبور' : 'Change Password'}
               </h3>
             </div>
 
@@ -1928,21 +1940,22 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
       {/* Lightbox for Receipt or Ticket Images */}
       {lightboxImage && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-3 sm:p-4 overflow-y-auto"
           onClick={() => setLightboxImage(null)}
         >
           <div
-            className="bg-white rounded-3xl max-w-lg w-full p-5 relative"
+            className="bg-white dark:bg-gray-900 rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 relative my-auto border border-[#E2E8F0] dark:border-gray-700"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-3">
-              <span className="text-sm font-bold text-[#1F1F1F]">
+              <span className="text-sm font-bold text-[#1F1F1F] dark:text-white">
                 {isFa ? 'مشاهده تصویر پیوست' : 'Image Preview'}
               </span>
               <button
                 type="button"
                 onClick={() => setLightboxImage(null)}
-                className="p-1.5 rounded-full hover:bg-[#F1F3F4] cursor-pointer"
+                aria-label={isFa ? 'بستن' : 'Close'}
+                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 rounded-full hover:bg-[#F1F3F4] dark:hover:bg-gray-800 text-[#5F6368] dark:text-gray-400 inline-flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1950,7 +1963,7 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
             <img
               src={lightboxImage}
               alt="Preview"
-              className="w-full rounded-2xl border border-[#E2E8F0]"
+              className="w-full rounded-2xl border border-[#E2E8F0] dark:border-gray-700"
             />
           </div>
         </div>

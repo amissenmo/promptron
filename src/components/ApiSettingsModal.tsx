@@ -54,14 +54,14 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="api-modal-title"
     >
-      <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 sm:p-8 m3-card-shadow my-auto">
-        <div className="flex items-center justify-between pb-4 border-b border-[#F1F3F4] dark:border-gray-800">
-          <div>
+      <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-8 m3-card-shadow my-auto">
+        <div className="flex items-start justify-between gap-3 pb-4 border-b border-[#F1F3F4] dark:border-gray-800">
+          <div className="min-w-0">
             <h2
               id="api-modal-title"
               className="text-lg font-bold text-[#1F1F1F] dark:text-white"
@@ -78,7 +78,7 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close API Settings"
-            className="p-2 rounded-full hover:bg-[#F1F3F4] dark:hover:bg-gray-800 text-[#5F6368] dark:text-gray-400 hover:text-[#1F1F1F] dark:hover:text-white transition-colors cursor-pointer"
+            className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 rounded-full hover:bg-[#F1F3F4] dark:hover:bg-gray-800 text-[#5F6368] dark:text-gray-400 hover:text-[#1F1F1F] dark:hover:text-white inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>

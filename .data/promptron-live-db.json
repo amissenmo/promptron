@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "db": {
     "users": [],
     "packages": [
@@ -71,10 +71,314 @@
         ]
       }
     ],
-    "orders": [],
+    "orders": [
+      {
+        "id": "ORD-719993",
+        "userId": "usr-1796913885155",
+        "userFullName": "Reza Verify",
+        "userEmail": "verify_885122@example.com",
+        "userMobile": "09128851221",
+        "packageId": "pkg-basic",
+        "packageTitleFa": "بسته پایه (۵۰ توکن)",
+        "packageTitleEn": "Basic Pack (50 Tokens)",
+        "tokens": 50,
+        "durationDays": 30,
+        "amountToman": 145000,
+        "paidAmountToman": 145000,
+        "depositorName": "Reza Verify",
+        "cardLast4": "7788",
+        "trackingCode": "TRK885122",
+        "paymentDateTime": "پنجشنبه ۱۴۰۵/۰۹/۱۹ - ۱۴:۴۴",
+        "receiptImageDataUrl": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "notes": "",
+        "status": "approved",
+        "createdAt": "۱۴۰۵/۹/۱۹",
+        "createdAtIso": "2026-12-10T14:45:17.199Z",
+        "reviewedAt": "۱۴۰۵/۹/۱۹",
+        "reviewedAtIso": "2026-12-10T14:54:10.083Z",
+        "reviewedBy": "nextron.team@gmail.com"
+      }
+    ],
     "tickets": [],
-    "notifications": [],
-    "promptsByUser": {},
+    "notifications": [
+      {
+        "id": "notif-1796914450083-593",
+        "type": "order_approved",
+        "titleFa": "تایید فیش #ORD-719993 و شارژ +50 توکن برای Reza Verify",
+        "titleEn": "Approved Order #ORD-719993 (+50 tokens for Reza Verify)",
+        "detailFa": "30 روز اعتبار و 50 توکن به حساب مشتری اضافه شد.",
+        "detailEn": "Added 30 validity days and 50 tokens to customer.",
+        "targetEmail": "nextron.team@gmail.com",
+        "createdAt": "۱۴۰۵/۹/۱۹",
+        "read": true,
+        "targetModule": "orders",
+        "targetEntityId": "ORD-719993"
+      },
+      {
+        "id": "notif-1796913917199-177",
+        "type": "payment_receipt",
+        "titleFa": "فیش واریزی جدید (۱۴۵٬۰۰۰ تومان) توسط Reza Verify",
+        "titleEn": "New Payment Receipt (145,000 Toman) from Reza Verify",
+        "detailFa": "بسته: بسته پایه (۵۰ توکن) | کد پیگیری: TRK885122 | در انتظار تایید مدیریت",
+        "detailEn": "Package: Basic Pack (50 Tokens) | Ref: TRK885122 | Pending Admin Approval",
+        "targetEmail": "nextron.team@gmail.com",
+        "createdAt": "۱۴۰۵/۹/۱۹",
+        "read": true,
+        "targetModule": "orders",
+        "targetEntityId": "ORD-719993"
+      },
+      {
+        "id": "notif-1796913885155",
+        "type": "registration",
+        "titleFa": "ثبت‌نام کاربر جدید: Reza Verify (verify_885122@example.com)",
+        "titleEn": "New User Registered: Reza Verify (verify_885122@example.com)",
+        "detailFa": "نام کاربری: verify_885122 | موبایل: 09128851221 | ۱۰ توکن هدیه و ۷ روز اعتبار فعال شد.",
+        "detailEn": "Username: verify_885122 | Mobile: 09128851221 | 10 free tokens & 7 trial days activated.",
+        "targetEmail": "nextron.team@gmail.com",
+        "createdAt": "۱۴۰۵/۹/۱۹",
+        "read": false,
+        "targetModule": "users",
+        "targetEntityId": "usr-1796913885155"
+      },
+      {
+        "id": "notif-1796236437034",
+        "type": "registration",
+        "titleFa": "ورود و ثبت‌نام با گوگل (Google OAuth): Sara Vance (sara.vance.phase1@gmail.com)",
+        "titleEn": "New Google OAuth Registration: Sara Vance (sara.vance.phase1@gmail.com)",
+        "detailFa": "شناسه کاربری: @sara.vance.phase1 | ۱۰ توکن هدیه و ۷ روز اعتبار اولیه فعال شد.",
+        "detailEn": "Username: @sara.vance.phase1 | 10 starter tokens & 7 trial days provisioned.",
+        "targetEmail": "nextron.team@gmail.com",
+        "createdAt": "۱۴۰۵/۹/۱۱",
+        "read": false,
+        "targetModule": "users",
+        "targetEntityId": "google-e2e-uid-99"
+      }
+    ],
+    "promptsByUser": {
+      "fp-mx75khci-9dgmqes3": [
+        {
+          "category": "excel",
+          "mode": "fast",
+          "targetAI": "chatgpt",
+          "outputLanguage": "English",
+          "userInput": "Build a SaaS financial model in Excel",
+          "concisePrompt": "# Role\nAct as a Principal Excel & Google Sheets Data Architect specializing in dynamic array formulas (XLOOKUP, LET, LAMBDA, QUERY), data validation, and automation.\n\n# Context & Task\nBuild a SaaS financial model in Excel\n\n# Constraints & Output Format\n- Eliminate all conversational filler, generic disclaimers, and surface-level introductions; begin immediately with high-signal execution.\n- Zero placeholders, zero truncated blocks (\"// ... rest of code\"), and zero fill-in-the-blank stubs; deliver a 100% complete, production-grade solution.\n- Deliverable Structure: 1) Workbook Schema & Column Architecture Table, 2) Exact Copy-Ready Formulas (with cell references & dynamic array logic), 3) Data Validation & Error-Proofing Rules, 4) Dashboard & Audit Checklist.\n- Deliver the entire response in clear, natural, authoritative English.",
+          "comprehensivePrompt": "# 1. Role & Persona\nAct as a Principal Excel & Google Sheets Data Architect specializing in dynamic array formulas (XLOOKUP, LET, LAMBDA, QUERY), data validation, and automation.\n\n# 2. Context & Domain Environment\nThis specification is dynamically engineered for the user's custom request (\"Build a SaaS financial model in Excel\") within the **excel** domain and calibrated for **chatgpt** execution. Rather than relying on generic templates, analyze the exact domain entities, implicit technical requirements, and operational edge cases of this specific request (English output).\n\n# 3. Primary Task & Objective\nBuild a SaaS financial model in Excel\n\n# 4. Execution Framework\n1. **Domain Deconstruction & Architecture:** Analyze the explicit and implicit technical requirements of the user's request and establish a rigorous implementation blueprint.\n2. **Core Deliverable Synthesis:** Produce the complete, production-ready solution (exact formulas, runnable code, structured protocol, or high-conversion copy) tailored specifically to the request above with zero placeholders.\n3. **Applied Scenario & Edge-Case Verification:** Provide a concrete, realistic implementation example and verify resilience against edge cases and common failure modes.\n\n# 5. Constraints & Quality Guardrails\n- Eliminate all conversational filler, generic disclaimers, and surface-level introductions; begin immediately with high-signal execution.\n- Zero placeholders, zero truncated blocks (\"// ... rest of code\"), and zero fill-in-the-blank stubs; deliver a 100% complete, production-grade solution.\n- Explicitly account for domain-specific edge cases, failure modes, validation rules, and performance/quality verification criteria.\n\n# 6. Output Format\n1) Workbook Schema & Column Architecture Table, 2) Exact Copy-Ready Formulas (with cell references & dynamic array logic), 3) Data Validation & Error-Proofing Rules, 4) Dashboard & Audit Checklist.\n- Deliver the entire response in clear, natural, authoritative English.",
+          "tokenSavingsPercent": 62,
+          "tokenCost": 1,
+          "concatenatedInteractivePayload": "User Request: Build a SaaS financial model in Excel",
+          "id": "prompt-1796278051349",
+          "createdAt": "۱۴۰۵/۹/۱۲",
+          "routedModel": "gemini-2.0-flash",
+          "tierNumber": 1,
+          "destinationAgent": "ChatGPT",
+          "title": "Build a SaaS financial model in Excel",
+          "saved": false
+        }
+      ],
+      "fp-mx7c2l8r-nsatv4eq": [
+        {
+          "category": "excel",
+          "mode": "interactive",
+          "targetAI": "chatgpt",
+          "outputLanguage": "English",
+          "userInput": "Write a Redis rate limiter",
+          "customDomain": "FinTech Microservices",
+          "concisePrompt": "```json\n{\n  \"concisePrompt\": \"You are a Senior FinTech Backend Engineer specializing in distributed systems and Redis-based infrastructure.\\n\\n## Task\\nImplement a production-grade **Redis Rate Limiter** for a FinTech microservices architecture.\\n\\n## Setup Requirements (Pre-confirmed)\\n- Redis installed, configured, and connected to microservices\\n- Use **Sliding Window Log** or **Token Bucket** algorithm (choose and justify)\\n\\n## Deliverables\\n1. **Redis connection setup** (with connection pooling, TLS, auth)\\n2. **Rate limiter core logic** in Node.js/Python (specify which)\\n3. **Lua script** for atomic Redis operations\\n4. **Middleware integration** for API Gateway or Express/FastAPI\\n5. **Config schema**: limits per service, per user, per endpoint\\n6. **Error response** with `Retry-After` header (RFC 7231 compliant)\\n\\n## Constraints\\n- NEVER use non-atomic multi-step Redis commands without Lua\\n- NEVER expose raw Redis errors to clients\\n- Handle Redis connection failure with **fail-open or fail-closed** policy (state which)\\n- Include TTL expiry on all keys\\n\\n## Output Format\\n```\\n[CONFIG] → [REDIS_SETUP] → [LUA_SCRIPT] → [MIDDLEWARE] → [TEST_CASES]\\n```\",\n\n  \"comprehensivePrompt\": \"# Role Persona\\nYou are a **Principal FinTech Platform Engineer** with 10+ years of experience building high-throughput distributed systems, PCI-DSS compliant APIs, and Redis-based infrastructure for financial microservices. You follow **12-Factor App** principles and OWASP API Security Top 10 guidelines.\\n\\n---\\n\\n## Mission\\nDesign and implement a **production-grade Redis Rate Limiter** for a FinTech microservices ecosystem. The solution must be atomic, fault-tolerant, observable, and compliant with financial-grade SLA requirements.\\n\\n---\\n\\n## Pre-Confirmed Context\\n- ✅ Redis is installed and operational\\n- ✅ Redis is network-connected to all microservices\\n- ✅ Authentication credentials and TLS certificates are available\\n- 🎯 Target: Multi-service rate limiting with per-user, per-endpoint, and per-IP granularity\\n\\n---\\n\\n## Algorithm Selection (Mandatory Decision)\\nEvaluate and **select ONE** algorithm with justification:\\n\\n| Algorithm | Pros | Cons | FinTech Fit |\\n|---|---|---|---|\\n| Fixed Window Counter | Simple, fast | Burst at boundary | ❌ Low |\\n| Sliding Window Log | Precise | Memory-heavy | ⚠️ Medium |\\n| Sliding Window Counter | Balanced | Approximate | ✅ High |\\n| Token Bucket | Burst-friendly | Complex state | ✅ High |\\n| Leaky Bucket | Smooth output | Strict queuing | ⚠️ Medium |\\n\\n**Recommended**: Sliding Window Counter (Redis ZSET-based) for FinTech APIs — justify your choice explicitly.\\n\\n---\\n\\n## Implementation Blueprint\\n\\n### STEP 1 — Redis Connection Setup\\n```\\nRequirements:\\n- Connection pooling (min: 5, max: 50 connections)\\n- TLS/SSL enforcement (rejectUnauthorized: true)\\n- AUTH password via environment variable (never hardcoded)\\n- Retry strategy: exponential backoff (max 3 retries, 500ms base)\\n- Health check endpoint: PING every 30s\\n- Separate Redis instance for rate limiting (isolation from cache/session)\\n```\\n\\nProvide code in **both Node.js (ioredis) AND Python (redis-py)** with:\\n- `.env` variable schema\\n- Connection error handler\\n- Graceful shutdown hook\\n\\n---\\n\\n### STEP 2 — Lua Script (Atomic Rate Check)\\n```\\nMandatory: ALL rate limit check-and-increment MUST be a single atomic Lua script.\\nReason: Prevents TOCTOU (Time-of-Check-Time-of-Use) race conditions in concurrent FinTech transactions.\\n\\nLua Script Must:\\n1. Accept: key, window_size_ms, max_requests, current_timestamp\\n2. Remove expired entries from ZSET (outside window)\\n3. Count current entries\\n4. If count < limit: ADD new entry, SET TTL, RETURN {allowed: true, remaining: N}\\n5. If count >= limit: RETURN {allowed: false, retry_after: ms, limit: N}\\n6. Use MULTI/EXEC equivalent atomicity via EVAL\\n```\\n\\nProvide the complete Lua script with inline comments.\\n\\n---\\n\\n### STEP 3 — Rate Limiter Core Module\\n```\\nKey Naming Convention (critical for multi-tenant FinTech):\\n  rate_limit:{service_id}:{user_id}:{endpoint}:{window_bucket}\\n  Example: rate_limit:payment-svc:usr_abc123:POST/transfer:1703001600\\n\\nConfiguration Schema (per service):\\n{\\n  \\\"payment-service\\\": {\\n    \\\"default\\\": { \\\"requests\\\": 100, \\\"window\\\": \\\"1m\\\" },\\n    \\\"POST /transfer\\\": { \\\"requests\\\": 10, \\\"window\\\": \\\"1m\\\" },\\n    \\\"GET /balance\\\": { \\\"requests\\\": 300, \\\"window\\\": \\\"1m\\\" }\\n  },\\n  \\\"auth-service\\\": {\\n    \\\"POST /login\\\": { \\\"requests",
+          "comprehensivePrompt": "```json\n{\n  \"concisePrompt\": \"You are a Senior FinTech Backend Engineer specializing in distributed systems and Redis-based infrastructure.\\n\\n## Task\\nImplement a production-grade **Redis Rate Limiter** for a FinTech microservices architecture.\\n\\n## Setup Requirements (Pre-confirmed)\\n- Redis installed, configured, and connected to microservices\\n- Use **Sliding Window Log** or **Token Bucket** algorithm (choose and justify)\\n\\n## Deliverables\\n1. **Redis connection setup** (with connection pooling, TLS, auth)\\n2. **Rate limiter core logic** in Node.js/Python (specify which)\\n3. **Lua script** for atomic Redis operations\\n4. **Middleware integration** for API Gateway or Express/FastAPI\\n5. **Config schema**: limits per service, per user, per endpoint\\n6. **Error response** with `Retry-After` header (RFC 7231 compliant)\\n\\n## Constraints\\n- NEVER use non-atomic multi-step Redis commands without Lua\\n- NEVER expose raw Redis errors to clients\\n- Handle Redis connection failure with **fail-open or fail-closed** policy (state which)\\n- Include TTL expiry on all keys\\n\\n## Output Format\\n```\\n[CONFIG] → [REDIS_SETUP] → [LUA_SCRIPT] → [MIDDLEWARE] → [TEST_CASES]\\n```\",\n\n  \"comprehensivePrompt\": \"# Role Persona\\nYou are a **Principal FinTech Platform Engineer** with 10+ years of experience building high-throughput distributed systems, PCI-DSS compliant APIs, and Redis-based infrastructure for financial microservices. You follow **12-Factor App** principles and OWASP API Security Top 10 guidelines.\\n\\n---\\n\\n## Mission\\nDesign and implement a **production-grade Redis Rate Limiter** for a FinTech microservices ecosystem. The solution must be atomic, fault-tolerant, observable, and compliant with financial-grade SLA requirements.\\n\\n---\\n\\n## Pre-Confirmed Context\\n- ✅ Redis is installed and operational\\n- ✅ Redis is network-connected to all microservices\\n- ✅ Authentication credentials and TLS certificates are available\\n- 🎯 Target: Multi-service rate limiting with per-user, per-endpoint, and per-IP granularity\\n\\n---\\n\\n## Algorithm Selection (Mandatory Decision)\\nEvaluate and **select ONE** algorithm with justification:\\n\\n| Algorithm | Pros | Cons | FinTech Fit |\\n|---|---|---|---|\\n| Fixed Window Counter | Simple, fast | Burst at boundary | ❌ Low |\\n| Sliding Window Log | Precise | Memory-heavy | ⚠️ Medium |\\n| Sliding Window Counter | Balanced | Approximate | ✅ High |\\n| Token Bucket | Burst-friendly | Complex state | ✅ High |\\n| Leaky Bucket | Smooth output | Strict queuing | ⚠️ Medium |\\n\\n**Recommended**: Sliding Window Counter (Redis ZSET-based) for FinTech APIs — justify your choice explicitly.\\n\\n---\\n\\n## Implementation Blueprint\\n\\n### STEP 1 — Redis Connection Setup\\n```\\nRequirements:\\n- Connection pooling (min: 5, max: 50 connections)\\n- TLS/SSL enforcement (rejectUnauthorized: true)\\n- AUTH password via environment variable (never hardcoded)\\n- Retry strategy: exponential backoff (max 3 retries, 500ms base)\\n- Health check endpoint: PING every 30s\\n- Separate Redis instance for rate limiting (isolation from cache/session)\\n```\\n\\nProvide code in **both Node.js (ioredis) AND Python (redis-py)** with:\\n- `.env` variable schema\\n- Connection error handler\\n- Graceful shutdown hook\\n\\n---\\n\\n### STEP 2 — Lua Script (Atomic Rate Check)\\n```\\nMandatory: ALL rate limit check-and-increment MUST be a single atomic Lua script.\\nReason: Prevents TOCTOU (Time-of-Check-Time-of-Use) race conditions in concurrent FinTech transactions.\\n\\nLua Script Must:\\n1. Accept: key, window_size_ms, max_requests, current_timestamp\\n2. Remove expired entries from ZSET (outside window)\\n3. Count current entries\\n4. If count < limit: ADD new entry, SET TTL, RETURN {allowed: true, remaining: N}\\n5. If count >= limit: RETURN {allowed: false, retry_after: ms, limit: N}\\n6. Use MULTI/EXEC equivalent atomicity via EVAL\\n```\\n\\nProvide the complete Lua script with inline comments.\\n\\n---\\n\\n### STEP 3 — Rate Limiter Core Module\\n```\\nKey Naming Convention (critical for multi-tenant FinTech):\\n  rate_limit:{service_id}:{user_id}:{endpoint}:{window_bucket}\\n  Example: rate_limit:payment-svc:usr_abc123:POST/transfer:1703001600\\n\\nConfiguration Schema (per service):\\n{\\n  \\\"payment-service\\\": {\\n    \\\"default\\\": { \\\"requests\\\": 100, \\\"window\\\": \\\"1m\\\" },\\n    \\\"POST /transfer\\\": { \\\"requests\\\": 10, \\\"window\\\": \\\"1m\\\" },\\n    \\\"GET /balance\\\": { \\\"requests\\\": 300, \\\"window\\\": \\\"1m\\\" }\\n  },\\n  \\\"auth-service\\\": {\\n    \\\"POST /login\\\": { \\\"requests",
+          "tokenSavingsPercent": 74,
+          "tokenCost": 3,
+          "suggestedFollowUps": [
+            {
+              "id": "followup-edge-cases",
+              "kind": "followup",
+              "categoryTag": "Stress Test",
+              "labelFa": "تست موارد مرزی و سناریوهای شکست",
+              "labelEn": "Stress-Test Edge Cases & Failure Modes",
+              "promptTextFa": "در ادامه خروجی قبلی برای «Write a Redis rate limiter» (FinTech Microservices)، سخت‌ترین موارد مرزی (Edge Cases)، شرایط استثنا و سناریوهای شکست را شناسایی و راه‌حل دقیق هر کدام را اضافه کن",
+              "promptTextEn": "Extending the previous prompt for \"Write a Redis rate limiter\" (FinTech Microservices), stress-test the toughest edge cases, boundary inputs, and failure modes with explicit handling rules"
+            },
+            {
+              "id": "followup-implementation",
+              "kind": "followup",
+              "categoryTag": "Execution",
+              "labelFa": "تبدیل به برنامه گام‌به‌گام و مثال واقعی",
+              "labelEn": "Break Into Execution Steps & Example",
+              "promptTextFa": "بر اساس ساختار قبلی (FinTech Microservices)، اکنون مراحل پیاده‌سازی دقیق، داده‌ها یا کدهای آماده اجرا و یک سناریوی نمونه کامل و تست‌شده ارائه بده",
+              "promptTextEn": "Building on the prior deliverable (FinTech Microservices), break this down into concrete step-by-step execution instructions with a realistic end-to-end worked example"
+            },
+            {
+              "id": "followup-critique",
+              "kind": "followup",
+              "categoryTag": "Optimization",
+              "labelFa": "نقد سخت‌گیرانه و بهینه‌سازی کیفیت و سرعت",
+              "labelEn": "Critique & Tighten Constraints",
+              "promptTextFa": "به عنوان داور ارشد (FinTech Microservices)، پرامپت و خروجی قبلی را بازبینی کن، هرگونه ابهام یا حشو را حذف کن و یک چک‌لیست سخت‌گیرانه راستی‌آزمایی اضافه کن",
+              "promptTextEn": "Act as a principal reviewer (FinTech Microservices): critique the prior output, eliminate ambiguity or bloat, tighten non-negotiable constraints, and append a verification rubric"
+            },
+            {
+              "id": "followup-format",
+              "kind": "followup",
+              "categoryTag": "Format Shift",
+              "labelFa": "تبدیل خروجی به جدول/چک‌لیست یا اسکیمای ساخت‌یافته",
+              "labelEn": "Convert Output to Structured Table / Checklist",
+              "promptTextFa": "محتوای مرحله قبل (FinTech Microservices) را به یک خروجی کاملاً ساخت‌یافته شامل جدول مقایسه‌ای، قرارداد ورودی/خروجی و چک‌لیست نهایی آماده تحویل تبدیل کن",
+              "promptTextEn": "Transform the previous output (FinTech Microservices) into a crisp structured deliverable with a comparison table, explicit schema, and copy-ready verification checklist"
+            }
+          ],
+          "interactiveQA": [
+            {
+              "question": "برای پیاده‌سازی یک محدودکننده نرخ با Redis، ابتدا باید چه تنظیماتی را انجام دهید؟",
+              "answer": "نصب و راه‌اندازی Redis و اتصال آن به سرویس‌های میکروسرویس"
+            }
+          ],
+          "concatenatedInteractivePayload": "Custom Specialty: FinTech Microservices\nUser Request: Write a Redis rate limiter\nClarifying Q&A: System Q1: \"برای پیاده‌سازی یک محدودکننده نرخ با Redis، ابتدا باید چه تنظیماتی را انجام دهید؟\" -> User Answer: \"نصب و راه‌اندازی Redis و اتصال آن به سرویس‌های میکروسرویس\"",
+          "tierNumber": 2,
+          "id": "prompt-1796289037998",
+          "createdAt": "۱۴۰۵/۹/۱۲",
+          "routedModel": "claude-sonnet-4-6",
+          "destinationAgent": "ChatGPT",
+          "pipelineStages": 1,
+          "title": "Write a Redis rate limiter",
+          "saved": false
+        }
+      ],
+      "fp-mx7c5u19-lfhyqjur": [
+        {
+          "category": "excel",
+          "mode": "interactive",
+          "targetAI": "chatgpt",
+          "outputLanguage": "English",
+          "userInput": "Write a Redis rate limiter",
+          "customDomain": "FinTech Microservices",
+          "concisePrompt": "```json\n{\n  \"concisePrompt\": \"You are a Senior FinTech Backend Engineer specializing in distributed systems and Redis. Implement a production-grade **Token Bucket rate limiter** using Redis for a FinTech microservices architecture.\\n\\n## Requirements\\n- Algorithm: Token Bucket (NOT sliding window, NOT fixed counter)\\n- Language: Python (with `redis-py` async client)\\n- Deployment context: FinTech microservices (high-throughput, low-latency, audit-critical)\\n\\n## Deliver\\n1. **Lua script** executed atomically in Redis (single EVALSHA call) implementing Token Bucket logic\\n2. **Python class** `TokenBucketRateLimiter` with async methods: `acquire(key, tokens=1)`, `get_status(key)`\\n3. **Redis key schema** with TTL strategy and namespace isolation per service/user/endpoint\\n4. **Config dataclass** for: `capacity`, `refill_rate` (tokens/sec), `refill_interval`, `key_prefix`\\n5. **Error handling**: Redis connection failure → fail-open or fail-closed toggle; key collision guards\\n6. **Unit test stubs** for: burst absorption, refill timing, concurrent acquire, Redis timeout fallback\\n\\n## Constraints\\n- NO blocking Redis calls in async context\\n- Atomic Lua script MUST handle: token refill calculation, partial grants, timestamp drift\\n- Include inline comments explaining FinTech compliance rationale (audit trail, idempotency)\\n- Output as clean, copy-paste-ready code blocks with section headers\",\n\n  \"comprehensivePrompt\": \"# Role & Context\\nYou are a **Principal FinTech Backend Architect** with 10+ years of experience designing distributed rate-limiting systems for payment gateways, trading APIs, and banking microservices. You specialize in Redis internals, Lua scripting atomicity, and PCI-DSS/SOC2-compliant API infrastructure.\\n\\n---\\n\\n# Mission\\nImplement a **production-grade Token Bucket Rate Limiter** backed by Redis, purpose-built for a FinTech microservices environment where correctness, atomicity, auditability, and graceful degradation are non-negotiable.\\n\\n---\\n\\n# Algorithm Specification: Token Bucket\\n- Each `(service, user_id, endpoint)` tuple owns a virtual bucket\\n- Bucket holds up to `capacity` tokens\\n- Tokens refill continuously at `refill_rate` tokens/second (calculated lazily on each request using wall-clock delta)\\n- Each API call consumes `cost` tokens (default=1, configurable per endpoint tier)\\n- Request is **allowed** if `available_tokens >= cost`; otherwise **rejected** with retry-after header value\\n- Refill is computed as: `new_tokens = min(capacity, stored_tokens + elapsed_seconds * refill_rate)`\\n\\n---\\n\\n# Deliverables — Produce ALL of the following in order:\\n\\n## 1. Redis Key Schema (Markdown table)\\nDocument the exact key naming convention:\\n- Format: `rl:{service}:{user_id}:{endpoint}`\\n- Fields stored (Redis Hash): `tokens` (float), `last_refill_ts` (Unix float), `total_consumed` (int, audit)\\n- TTL policy: auto-expire after `ceil(capacity / refill_rate) * 2` seconds of inactivity\\n\\n## 2. Atomic Lua Script (`rate_limiter.lua`)\\n- Single script loaded via `SCRIPT LOAD` → called via `EVALSHA` (zero round-trip overhead)\\n- Arguments: `KEYS[1]`=bucket_key, `ARGV[1]`=capacity, `ARGV[2]`=refill_rate, `ARGV[3]`=cost, `ARGV[4]`=current_timestamp, `ARGV[5]`=ttl_seconds\\n- Logic sequence inside Lua:\\n  1. `redis.call('HGETALL', KEYS[1])` → parse existing state\\n  2. If key missing → initialize with full bucket\\n  3. Compute `elapsed = current_ts - last_refill_ts`\\n  4. Compute `refilled_tokens = min(capacity, tokens + elapsed * refill_rate)`\\n  5. If `refilled_tokens >= cost` → deduct, update hash, set TTL, return `{1, refilled_tokens - cost, 0}`\\n  6. Else → update hash (store refilled amount without deduction), return `{0, refilled_tokens, ceil((cost - refilled_tokens) / refill_rate)}`\\n  7. Always increment `total_consumed` only on success (audit field)\\n- Include inline comments for each step\\n\\n## 3. Python Configuration Dataclass\\n```python\\n@dataclass\\nclass RateLimiterConfig:\\n    capacity: float          # max tokens in bucket\\n    refill_rate: float       # tokens per second\\n    cost: float              # tokens per request (default 1.0)\\n    key_prefix: str          # service namespace\\n    fail_open: bool          # True=allow on Redis error, False=deny\\n    redis_timeout_ms: int    # max Redis call duration before fallback\\n```\\n\\n## 4. Async Python Class `TokenBucketRateLimiter`\\n- Uses `redis.asyncio` (NOT sync redis-py)\\n- Constructor: loads Lua script via `SCRIPT LOAD`, stores SHA\\n- Method `async def acquire(user_id: str, endpoint: str, cost: float = 1.0) -> RateLimitResult`\\n  - Returns dataclass: `allowed: bool`, `remaining_tokens: float`, `retry_after_seconds",
+          "comprehensivePrompt": "```json\n{\n  \"concisePrompt\": \"You are a Senior FinTech Backend Engineer specializing in distributed systems and Redis. Implement a production-grade **Token Bucket rate limiter** using Redis for a FinTech microservices architecture.\\n\\n## Requirements\\n- Algorithm: Token Bucket (NOT sliding window, NOT fixed counter)\\n- Language: Python (with `redis-py` async client)\\n- Deployment context: FinTech microservices (high-throughput, low-latency, audit-critical)\\n\\n## Deliver\\n1. **Lua script** executed atomically in Redis (single EVALSHA call) implementing Token Bucket logic\\n2. **Python class** `TokenBucketRateLimiter` with async methods: `acquire(key, tokens=1)`, `get_status(key)`\\n3. **Redis key schema** with TTL strategy and namespace isolation per service/user/endpoint\\n4. **Config dataclass** for: `capacity`, `refill_rate` (tokens/sec), `refill_interval`, `key_prefix`\\n5. **Error handling**: Redis connection failure → fail-open or fail-closed toggle; key collision guards\\n6. **Unit test stubs** for: burst absorption, refill timing, concurrent acquire, Redis timeout fallback\\n\\n## Constraints\\n- NO blocking Redis calls in async context\\n- Atomic Lua script MUST handle: token refill calculation, partial grants, timestamp drift\\n- Include inline comments explaining FinTech compliance rationale (audit trail, idempotency)\\n- Output as clean, copy-paste-ready code blocks with section headers\",\n\n  \"comprehensivePrompt\": \"# Role & Context\\nYou are a **Principal FinTech Backend Architect** with 10+ years of experience designing distributed rate-limiting systems for payment gateways, trading APIs, and banking microservices. You specialize in Redis internals, Lua scripting atomicity, and PCI-DSS/SOC2-compliant API infrastructure.\\n\\n---\\n\\n# Mission\\nImplement a **production-grade Token Bucket Rate Limiter** backed by Redis, purpose-built for a FinTech microservices environment where correctness, atomicity, auditability, and graceful degradation are non-negotiable.\\n\\n---\\n\\n# Algorithm Specification: Token Bucket\\n- Each `(service, user_id, endpoint)` tuple owns a virtual bucket\\n- Bucket holds up to `capacity` tokens\\n- Tokens refill continuously at `refill_rate` tokens/second (calculated lazily on each request using wall-clock delta)\\n- Each API call consumes `cost` tokens (default=1, configurable per endpoint tier)\\n- Request is **allowed** if `available_tokens >= cost`; otherwise **rejected** with retry-after header value\\n- Refill is computed as: `new_tokens = min(capacity, stored_tokens + elapsed_seconds * refill_rate)`\\n\\n---\\n\\n# Deliverables — Produce ALL of the following in order:\\n\\n## 1. Redis Key Schema (Markdown table)\\nDocument the exact key naming convention:\\n- Format: `rl:{service}:{user_id}:{endpoint}`\\n- Fields stored (Redis Hash): `tokens` (float), `last_refill_ts` (Unix float), `total_consumed` (int, audit)\\n- TTL policy: auto-expire after `ceil(capacity / refill_rate) * 2` seconds of inactivity\\n\\n## 2. Atomic Lua Script (`rate_limiter.lua`)\\n- Single script loaded via `SCRIPT LOAD` → called via `EVALSHA` (zero round-trip overhead)\\n- Arguments: `KEYS[1]`=bucket_key, `ARGV[1]`=capacity, `ARGV[2]`=refill_rate, `ARGV[3]`=cost, `ARGV[4]`=current_timestamp, `ARGV[5]`=ttl_seconds\\n- Logic sequence inside Lua:\\n  1. `redis.call('HGETALL', KEYS[1])` → parse existing state\\n  2. If key missing → initialize with full bucket\\n  3. Compute `elapsed = current_ts - last_refill_ts`\\n  4. Compute `refilled_tokens = min(capacity, tokens + elapsed * refill_rate)`\\n  5. If `refilled_tokens >= cost` → deduct, update hash, set TTL, return `{1, refilled_tokens - cost, 0}`\\n  6. Else → update hash (store refilled amount without deduction), return `{0, refilled_tokens, ceil((cost - refilled_tokens) / refill_rate)}`\\n  7. Always increment `total_consumed` only on success (audit field)\\n- Include inline comments for each step\\n\\n## 3. Python Configuration Dataclass\\n```python\\n@dataclass\\nclass RateLimiterConfig:\\n    capacity: float          # max tokens in bucket\\n    refill_rate: float       # tokens per second\\n    cost: float              # tokens per request (default 1.0)\\n    key_prefix: str          # service namespace\\n    fail_open: bool          # True=allow on Redis error, False=deny\\n    redis_timeout_ms: int    # max Redis call duration before fallback\\n```\\n\\n## 4. Async Python Class `TokenBucketRateLimiter`\\n- Uses `redis.asyncio` (NOT sync redis-py)\\n- Constructor: loads Lua script via `SCRIPT LOAD`, stores SHA\\n- Method `async def acquire(user_id: str, endpoint: str, cost: float = 1.0) -> RateLimitResult`\\n  - Returns dataclass: `allowed: bool`, `remaining_tokens: float`, `retry_after_seconds",
+          "tokenSavingsPercent": 74,
+          "tokenCost": 3,
+          "suggestedFollowUps": [
+            {
+              "id": "followup-edge-cases",
+              "kind": "followup",
+              "categoryTag": "Stress Test",
+              "labelFa": "تست موارد مرزی و سناریوهای شکست",
+              "labelEn": "Stress-Test Edge Cases & Failure Modes",
+              "promptTextFa": "در ادامه خروجی قبلی برای «Write a Redis rate limiter» (FinTech Microservices)، سخت‌ترین موارد مرزی (Edge Cases)، شرایط استثنا و سناریوهای شکست را شناسایی و راه‌حل دقیق هر کدام را اضافه کن",
+              "promptTextEn": "Extending the previous prompt for \"Write a Redis rate limiter\" (FinTech Microservices), stress-test the toughest edge cases, boundary inputs, and failure modes with explicit handling rules"
+            },
+            {
+              "id": "followup-implementation",
+              "kind": "followup",
+              "categoryTag": "Execution",
+              "labelFa": "تبدیل به برنامه گام‌به‌گام و مثال واقعی",
+              "labelEn": "Break Into Execution Steps & Example",
+              "promptTextFa": "بر اساس ساختار قبلی (FinTech Microservices)، اکنون مراحل پیاده‌سازی دقیق، داده‌ها یا کدهای آماده اجرا و یک سناریوی نمونه کامل و تست‌شده ارائه بده",
+              "promptTextEn": "Building on the prior deliverable (FinTech Microservices), break this down into concrete step-by-step execution instructions with a realistic end-to-end worked example"
+            },
+            {
+              "id": "followup-critique",
+              "kind": "followup",
+              "categoryTag": "Optimization",
+              "labelFa": "نقد سخت‌گیرانه و بهینه‌سازی کیفیت و سرعت",
+              "labelEn": "Critique & Tighten Constraints",
+              "promptTextFa": "به عنوان داور ارشد (FinTech Microservices)، پرامپت و خروجی قبلی را بازبینی کن، هرگونه ابهام یا حشو را حذف کن و یک چک‌لیست سخت‌گیرانه راستی‌آزمایی اضافه کن",
+              "promptTextEn": "Act as a principal reviewer (FinTech Microservices): critique the prior output, eliminate ambiguity or bloat, tighten non-negotiable constraints, and append a verification rubric"
+            },
+            {
+              "id": "followup-format",
+              "kind": "followup",
+              "categoryTag": "Format Shift",
+              "labelFa": "تبدیل خروجی به جدول/چک‌لیست یا اسکیمای ساخت‌یافته",
+              "labelEn": "Convert Output to Structured Table / Checklist",
+              "promptTextFa": "محتوای مرحله قبل (FinTech Microservices) را به یک خروجی کاملاً ساخت‌یافته شامل جدول مقایسه‌ای، قرارداد ورودی/خروجی و چک‌لیست نهایی آماده تحویل تبدیل کن",
+              "promptTextEn": "Transform the previous output (FinTech Microservices) into a crisp structured deliverable with a comparison table, explicit schema, and copy-ready verification checklist"
+            }
+          ],
+          "interactiveQA": [
+            {
+              "question": "برای پیاده‌سازی محدودیت نرخ با استفاده از Redis، کدام روش را ترجیح می‌دهید؟",
+              "answer": "استفاده از الگوریتم Token Bucket"
+            }
+          ],
+          "concatenatedInteractivePayload": "Custom Specialty: FinTech Microservices\nUser Request: Write a Redis rate limiter\nClarifying Q&A: System Q1: \"برای پیاده‌سازی محدودیت نرخ با استفاده از Redis، کدام روش را ترجیح می‌دهید؟\" -> User Answer: \"استفاده از الگوریتم Token Bucket\"",
+          "tierNumber": 2,
+          "id": "prompt-1796289188062",
+          "createdAt": "۱۴۰۵/۹/۱۲",
+          "routedModel": "claude-sonnet-4-6",
+          "destinationAgent": "ChatGPT",
+          "pipelineStages": 1,
+          "title": "Write a Redis rate limiter",
+          "saved": false
+        }
+      ],
+      "fp-mx7c9z3y-e1q67tu3": [
+        {
+          "category": "excel",
+          "mode": "interactive",
+          "targetAI": "chatgpt",
+          "outputLanguage": "English",
+          "userInput": "Write a Redis rate limiter",
+          "customDomain": "FinTech Microservices",
+          "concisePrompt": "```json\n{\n  \"concisePrompt\": \"You are a Senior FinTech Backend Engineer specializing in Redis-based distributed systems. Implement a production-grade **Token Bucket rate limiter** in Redis for a FinTech microservices architecture.\\n\\n## Requirements\\n- **Algorithm**: Token Bucket (not Sliding Window, not Fixed Window)\\n- **Atomicity**: Use a single Lua script executed via `EVAL` to guarantee atomic read-modify-write\\n- **Keys**: `rate_limit:{service}:{client_id}` with TTL auto-expiry\\n- **Params**: `capacity` (max tokens), `refill_rate` (tokens/sec), `requested_tokens` (cost per call)\\n- **Return**: `{allowed: bool, remaining_tokens: int, retry_after_ms: int}`\\n\\n## Deliver\\n1. Redis Lua script (fully commented)\\n2. Python client wrapper using `redis-py` with connection pooling\\n3. FastAPI middleware integration example\\n4. Unit test stubs covering: allowed, denied, burst, refill, concurrent edge cases\\n5. Excel-ready metrics table: columns = [Scenario, Capacity, Refill_Rate, Requested, Expected_Result, Retry_After_ms]\\n\\n**Constraints**: No external libraries beyond `redis-py`. Handle clock skew. Fail-open on Redis unavailability with logged warning.\",\n\n  \"comprehensivePrompt\": \"# Role & Context\\nYou are a **Principal FinTech Backend Architect** with 10+ years of experience designing high-throughput distributed systems on Redis. You are implementing a **Token Bucket Rate Limiter** as a shared microservice component for a FinTech platform processing payment APIs, fraud-check endpoints, and KYC services — each with distinct rate policies.\\n\\n---\\n\\n## Problem Statement\\nDesign and implement a **production-grade, atomic Token Bucket rate limiter** backed by Redis, suitable for multi-tenant FinTech microservices. The solution must be horizontally scalable, clock-skew resilient, and observable.\\n\\n---\\n\\n## Algorithm Specification: Token Bucket\\n- Each client has a virtual bucket with `capacity` (max tokens) and `refill_rate` (tokens added per second continuously)\\n- Each API call consumes `requested_tokens` from the bucket\\n- Tokens accumulate over time up to `capacity` (no overflow)\\n- If insufficient tokens: **deny** and return `retry_after_ms` = time until enough tokens refill\\n- **Do NOT implement**: Fixed Window, Sliding Window, Leaky Bucket — Token Bucket only\\n\\n---\\n\\n## Mandatory Deliverables\\n\\n### 1. Redis Lua Script (`token_bucket.lua`)\\n- Atomic execution via `EVAL` (single round-trip, no race conditions)\\n- Store in Redis Hash: `{last_refill_timestamp_ms, current_tokens}`\\n- Key pattern: `rate_limit:{service_name}:{client_id}`\\n- TTL: set to `ceil(capacity / refill_rate) * 2` seconds on every write\\n- Handle first-call initialization (key does not exist → start full)\\n- Use `redis.call('TIME')` for server-side timestamp (eliminates client clock skew)\\n- Inline comments explaining every logical block\\n- Return array: `[allowed(0|1), remaining_tokens_floor, retry_after_ms]`\\n\\n### 2. Python Client Wrapper (`rate_limiter.py`)\\n- Class `TokenBucketRateLimiter` using `redis-py` with `ConnectionPool`\\n- Constructor params: `redis_url`, `default_capacity`, `default_refill_rate`\\n- Method: `check_rate_limit(service: str, client_id: str, requested_tokens: int = 1, capacity: int = None, refill_rate: float = None) -> RateLimitResult`\\n- `RateLimitResult` dataclass: `allowed: bool`, `remaining: int`, `retry_after_ms: int`, `client_id: str`, `timestamp_utc: str`\\n- Script pre-loading via `register_script()` for performance\\n- **Fail-open pattern**: on `RedisConnectionError` or timeout → log WARNING, return `allowed=True` with `remaining=-1` (never block users due to Redis outage)\\n- Structured logging (JSON format) for every denied request\\n\\n### 3. FastAPI Middleware (`rate_limit_middleware.py`)\\n- `RateLimitMiddleware` class implementing `BaseHTTPMiddleware`\\n- Extract `client_id` from: `X-Client-ID` header → fallback to `Authorization` JWT `sub` claim → fallback to IP\\n- Extract `service` from request path prefix (e.g., `/payments/` → `payments`)\\n- On denial: return HTTP `429 Too Many Requests` with headers:\\n  - `Retry-After: {seconds}`\\n  - `X-RateLimit-Limit: {capacity}`\\n  - `X-RateLimit-Remaining: {remaining}`\\n  - `X-RateLimit-Reset: {unix_timestamp}`\\n- Configurable per-service policies via dict injection\\n\\n### 4. Unit & Integration Test Stubs (`test_rate_limiter.py`)\\nUsing `pytest` + `fakeredis`. Cover ALL of:\\n| Test ID | Scenario | Assertion |\\n|---------|----------|-----------|\\n| T01 | First request on empty bucket | allowed=True, remaining=capacity-1 |\\n| T02 | Requests within capacity | All allowed until bucket empty |\\n| T03 | Request exceeding remaining tokens | allowed=False, retry_after_ms > 0 |\\n",
+          "comprehensivePrompt": "```json\n{\n  \"concisePrompt\": \"You are a Senior FinTech Backend Engineer specializing in Redis-based distributed systems. Implement a production-grade **Token Bucket rate limiter** in Redis for a FinTech microservices architecture.\\n\\n## Requirements\\n- **Algorithm**: Token Bucket (not Sliding Window, not Fixed Window)\\n- **Atomicity**: Use a single Lua script executed via `EVAL` to guarantee atomic read-modify-write\\n- **Keys**: `rate_limit:{service}:{client_id}` with TTL auto-expiry\\n- **Params**: `capacity` (max tokens), `refill_rate` (tokens/sec), `requested_tokens` (cost per call)\\n- **Return**: `{allowed: bool, remaining_tokens: int, retry_after_ms: int}`\\n\\n## Deliver\\n1. Redis Lua script (fully commented)\\n2. Python client wrapper using `redis-py` with connection pooling\\n3. FastAPI middleware integration example\\n4. Unit test stubs covering: allowed, denied, burst, refill, concurrent edge cases\\n5. Excel-ready metrics table: columns = [Scenario, Capacity, Refill_Rate, Requested, Expected_Result, Retry_After_ms]\\n\\n**Constraints**: No external libraries beyond `redis-py`. Handle clock skew. Fail-open on Redis unavailability with logged warning.\",\n\n  \"comprehensivePrompt\": \"# Role & Context\\nYou are a **Principal FinTech Backend Architect** with 10+ years of experience designing high-throughput distributed systems on Redis. You are implementing a **Token Bucket Rate Limiter** as a shared microservice component for a FinTech platform processing payment APIs, fraud-check endpoints, and KYC services — each with distinct rate policies.\\n\\n---\\n\\n## Problem Statement\\nDesign and implement a **production-grade, atomic Token Bucket rate limiter** backed by Redis, suitable for multi-tenant FinTech microservices. The solution must be horizontally scalable, clock-skew resilient, and observable.\\n\\n---\\n\\n## Algorithm Specification: Token Bucket\\n- Each client has a virtual bucket with `capacity` (max tokens) and `refill_rate` (tokens added per second continuously)\\n- Each API call consumes `requested_tokens` from the bucket\\n- Tokens accumulate over time up to `capacity` (no overflow)\\n- If insufficient tokens: **deny** and return `retry_after_ms` = time until enough tokens refill\\n- **Do NOT implement**: Fixed Window, Sliding Window, Leaky Bucket — Token Bucket only\\n\\n---\\n\\n## Mandatory Deliverables\\n\\n### 1. Redis Lua Script (`token_bucket.lua`)\\n- Atomic execution via `EVAL` (single round-trip, no race conditions)\\n- Store in Redis Hash: `{last_refill_timestamp_ms, current_tokens}`\\n- Key pattern: `rate_limit:{service_name}:{client_id}`\\n- TTL: set to `ceil(capacity / refill_rate) * 2` seconds on every write\\n- Handle first-call initialization (key does not exist → start full)\\n- Use `redis.call('TIME')` for server-side timestamp (eliminates client clock skew)\\n- Inline comments explaining every logical block\\n- Return array: `[allowed(0|1), remaining_tokens_floor, retry_after_ms]`\\n\\n### 2. Python Client Wrapper (`rate_limiter.py`)\\n- Class `TokenBucketRateLimiter` using `redis-py` with `ConnectionPool`\\n- Constructor params: `redis_url`, `default_capacity`, `default_refill_rate`\\n- Method: `check_rate_limit(service: str, client_id: str, requested_tokens: int = 1, capacity: int = None, refill_rate: float = None) -> RateLimitResult`\\n- `RateLimitResult` dataclass: `allowed: bool`, `remaining: int`, `retry_after_ms: int`, `client_id: str`, `timestamp_utc: str`\\n- Script pre-loading via `register_script()` for performance\\n- **Fail-open pattern**: on `RedisConnectionError` or timeout → log WARNING, return `allowed=True` with `remaining=-1` (never block users due to Redis outage)\\n- Structured logging (JSON format) for every denied request\\n\\n### 3. FastAPI Middleware (`rate_limit_middleware.py`)\\n- `RateLimitMiddleware` class implementing `BaseHTTPMiddleware`\\n- Extract `client_id` from: `X-Client-ID` header → fallback to `Authorization` JWT `sub` claim → fallback to IP\\n- Extract `service` from request path prefix (e.g., `/payments/` → `payments`)\\n- On denial: return HTTP `429 Too Many Requests` with headers:\\n  - `Retry-After: {seconds}`\\n  - `X-RateLimit-Limit: {capacity}`\\n  - `X-RateLimit-Remaining: {remaining}`\\n  - `X-RateLimit-Reset: {unix_timestamp}`\\n- Configurable per-service policies via dict injection\\n\\n### 4. Unit & Integration Test Stubs (`test_rate_limiter.py`)\\nUsing `pytest` + `fakeredis`. Cover ALL of:\\n| Test ID | Scenario | Assertion |\\n|---------|----------|-----------|\\n| T01 | First request on empty bucket | allowed=True, remaining=capacity-1 |\\n| T02 | Requests within capacity | All allowed until bucket empty |\\n| T03 | Request exceeding remaining tokens | allowed=False, retry_after_ms > 0 |\\n",
+          "tokenSavingsPercent": 74,
+          "tokenCost": 3,
+          "suggestedFollowUps": [
+            {
+              "id": "followup-edge-cases",
+              "kind": "followup",
+              "categoryTag": "Stress Test",
+              "labelFa": "تست موارد مرزی و سناریوهای شکست",
+              "labelEn": "Stress-Test Edge Cases & Failure Modes",
+              "promptTextFa": "در ادامه خروجی قبلی برای «Write a Redis rate limiter» (FinTech Microservices)، سخت‌ترین موارد مرزی (Edge Cases)، شرایط استثنا و سناریوهای شکست را شناسایی و راه‌حل دقیق هر کدام را اضافه کن",
+              "promptTextEn": "Extending the previous prompt for \"Write a Redis rate limiter\" (FinTech Microservices), stress-test the toughest edge cases, boundary inputs, and failure modes with explicit handling rules"
+            },
+            {
+              "id": "followup-implementation",
+              "kind": "followup",
+              "categoryTag": "Execution",
+              "labelFa": "تبدیل به برنامه گام‌به‌گام و مثال واقعی",
+              "labelEn": "Break Into Execution Steps & Example",
+              "promptTextFa": "بر اساس ساختار قبلی (FinTech Microservices)، اکنون مراحل پیاده‌سازی دقیق، داده‌ها یا کدهای آماده اجرا و یک سناریوی نمونه کامل و تست‌شده ارائه بده",
+              "promptTextEn": "Building on the prior deliverable (FinTech Microservices), break this down into concrete step-by-step execution instructions with a realistic end-to-end worked example"
+            },
+            {
+              "id": "followup-critique",
+              "kind": "followup",
+              "categoryTag": "Optimization",
+              "labelFa": "نقد سخت‌گیرانه و بهینه‌سازی کیفیت و سرعت",
+              "labelEn": "Critique & Tighten Constraints",
+              "promptTextFa": "به عنوان داور ارشد (FinTech Microservices)، پرامپت و خروجی قبلی را بازبینی کن، هرگونه ابهام یا حشو را حذف کن و یک چک‌لیست سخت‌گیرانه راستی‌آزمایی اضافه کن",
+              "promptTextEn": "Act as a principal reviewer (FinTech Microservices): critique the prior output, eliminate ambiguity or bloat, tighten non-negotiable constraints, and append a verification rubric"
+            },
+            {
+              "id": "followup-format",
+              "kind": "followup",
+              "categoryTag": "Format Shift",
+              "labelFa": "تبدیل خروجی به جدول/چک‌لیست یا اسکیمای ساخت‌یافته",
+              "labelEn": "Convert Output to Structured Table / Checklist",
+              "promptTextFa": "محتوای مرحله قبل (FinTech Microservices) را به یک خروجی کاملاً ساخت‌یافته شامل جدول مقایسه‌ای، قرارداد ورودی/خروجی و چک‌لیست نهایی آماده تحویل تبدیل کن",
+              "promptTextEn": "Transform the previous output (FinTech Microservices) into a crisp structured deliverable with a comparison table, explicit schema, and copy-ready verification checklist"
+            }
+          ],
+          "interactiveQA": [
+            {
+              "question": "چه نوع استراتژی محدودسازی نرخ را برای استفاده در Redis پیشنهاد می‌دهید؟",
+              "answer": "استفاده از الگوریتم Token Bucket برای کنترل جریان درخواست‌ها"
+            }
+          ],
+          "concatenatedInteractivePayload": "Custom Specialty: FinTech Microservices\nUser Request: Write a Redis rate limiter\nClarifying Q&A: System Q1: \"چه نوع استراتژی محدودسازی نرخ را برای استفاده در Redis پیشنهاد می‌دهید؟\" -> User Answer: \"استفاده از الگوریتم Token Bucket برای کنترل جریان درخواست‌ها\"",
+          "tierNumber": 2,
+          "id": "prompt-1796289361904",
+          "createdAt": "۱۴۰۵/۹/۱۲",
+          "routedModel": "claude-sonnet-4-6",
+          "destinationAgent": "ChatGPT",
+          "pipelineStages": 1,
+          "title": "Write a Redis rate limiter",
+          "saved": false
+        }
+      ]
+    },
+    "threadsByUser": {},
     "articles": [
       {
         "id": "art-101",
@@ -165,7 +469,59 @@
       "bankAccountHolderEn": "امیرحسین مرادی (Amirhossein Moradi)",
       "bankNameFa": "بانک سامان",
       "bankNameEn": "بانک سامان (Saman Bank)"
-    }
+    },
+    "auditLogs": [
+      {
+        "action": "user_deleted",
+        "actorName": "nextron.team@gmail.com",
+        "targetType": "user",
+        "targetId": "usr-1796913885155",
+        "summaryFa": "حذف حساب کاربر «Reza Verify» (@verify_885122)",
+        "summaryEn": "Deleted user account Reza Verify (@verify_885122)",
+        "id": "aud-1796914465718-309",
+        "createdAt": "۱۴۰۵/۹/۱۹",
+        "createdAtIso": "2026-12-10T14:54:25.718Z"
+      },
+      {
+        "action": "tokens_adjusted",
+        "actorName": "nextron.team@gmail.com",
+        "targetType": "user",
+        "targetId": "usr-1796913885155",
+        "summaryFa": "ویرایش توکن کاربر «Reza Verify» (60 ← 777 | تغییر: +717) و اعتبار 37 روز",
+        "summaryEn": "Updated tokens for Reza Verify (60 -> 777, delta +717) & 37 days",
+        "metadata": {
+          "previousTokens": 60,
+          "newTokens": 777,
+          "tokenDiff": 717,
+          "previousDays": 37,
+          "newDays": 37,
+          "daysDiff": 0,
+          "role": "customer",
+          "status": "active"
+        },
+        "id": "aud-1796914455325-812",
+        "createdAt": "۱۴۰۵/۹/۱۹",
+        "createdAtIso": "2026-12-10T14:54:15.325Z"
+      },
+      {
+        "id": "aud-1796914450084-715",
+        "action": "order_approved",
+        "actorName": "nextron.team@gmail.com",
+        "targetType": "order",
+        "targetId": "ORD-719993",
+        "summaryFa": "تایید فیش #ORD-719993 (Reza Verify) — شارژ +50 توکن و +30 روز (۱۴۵٬۰۰۰ تومان)",
+        "summaryEn": "Approved receipt #ORD-719993 (Reza Verify) — credited +50 tokens & +30 days (145,000 Toman)",
+        "createdAt": "۱۴۰۵/۹/۱۹",
+        "createdAtIso": "2026-12-10T14:54:10.083Z",
+        "metadata": {
+          "userId": "usr-1796913885155",
+          "tokensCredited": 50,
+          "daysCredited": 30,
+          "amountToman": 145000,
+          "newTokenBalance": 60
+        }
+      }
+    ]
   },
   "guestQuotas": {
     "ip:37.19.196.15": {
@@ -184,10 +540,10 @@
     },
     "ip:127.0.0.1": {
       "key": "ip:127.0.0.1",
-      "tokens": 10,
-      "totalUsed": 0,
+      "tokens": 0,
+      "totalUsed": 10,
       "createdAt": "2026-10-29T20:47:23.622Z",
-      "updatedAt": "2026-10-29T20:47:23.622Z"
+      "updatedAt": "2026-12-03T09:15:31.891Z"
     },
     "cookie:fp-mvu0lcdg-idc07fff": {
       "key": "cookie:fp-mvu0lcdg-idc07fff",
@@ -216,13 +572,393 @@
       "totalUsed": 0,
       "createdAt": "2026-10-29T23:00:18.671Z",
       "updatedAt": "2026-10-29T23:00:18.671Z"
+    },
+    "ip:194.54.144.81": {
+      "key": "ip:194.54.144.81",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T17:05:28.395Z",
+      "updatedAt": "2026-12-02T17:05:28.395Z"
+    },
+    "cookie:fp-mx6a0qcy-3sqb3f99": {
+      "key": "cookie:fp-mx6a0qcy-3sqb3f99",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T17:05:28.395Z",
+      "updatedAt": "2026-12-02T17:05:28.395Z"
+    },
+    "cookie:gst_178a6f330335c3ab3fb2e54f": {
+      "key": "cookie:gst_178a6f330335c3ab3fb2e54f",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T18:30:28.876Z",
+      "updatedAt": "2026-12-02T18:30:28.876Z"
+    },
+    "cookie:fp-mx6god5v-8hvcsqig": {
+      "key": "cookie:fp-mx6god5v-8hvcsqig",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T18:30:34.920Z",
+      "updatedAt": "2026-12-02T18:30:34.920Z"
+    },
+    "cookie:fp-mx6gsngj-asujdtab": {
+      "key": "cookie:fp-mx6gsngj-asujdtab",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T18:33:54.886Z",
+      "updatedAt": "2026-12-02T18:33:54.886Z"
+    },
+    "cookie:fp-mx6jk7oa-c6gtol4f": {
+      "key": "cookie:fp-mx6jk7oa-c6gtol4f",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T19:51:20.030Z",
+      "updatedAt": "2026-12-02T19:51:20.030Z"
+    },
+    "cookie:fp-mx6jkxfs-04wr0231": {
+      "key": "cookie:fp-mx6jkxfs-04wr0231",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T19:51:53.419Z",
+      "updatedAt": "2026-12-02T19:51:53.419Z"
+    },
+    "cookie:fp-mx6k2fh3-2z5fpmju": {
+      "key": "cookie:fp-mx6k2fh3-2z5fpmju",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T20:05:29.946Z",
+      "updatedAt": "2026-12-02T20:05:29.946Z"
+    },
+    "cookie:fp-mx6k2rhm-36ogg0ys": {
+      "key": "cookie:fp-mx6k2rhm-36ogg0ys",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T20:05:45.518Z",
+      "updatedAt": "2026-12-02T20:05:45.518Z"
+    },
+    "cookie:fp-mx6k2u9v-dy3n51sx": {
+      "key": "cookie:fp-mx6k2u9v-dy3n51sx",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-02T20:05:49.126Z",
+      "updatedAt": "2026-12-02T20:05:49.126Z"
+    },
+    "cookie:fp-mx75covw-c9xkscoa": {
+      "key": "cookie:fp-mx75covw-c9xkscoa",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-03T06:01:20.640Z",
+      "updatedAt": "2026-12-03T06:01:20.640Z"
+    },
+    "cookie:fp-mx75danx-e0j7xwst": {
+      "key": "cookie:fp-mx75danx-e0j7xwst",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-03T06:01:48.867Z",
+      "updatedAt": "2026-12-03T06:01:48.867Z"
+    },
+    "cookie:fp-mx75exec-onbu7auu": {
+      "key": "cookie:fp-mx75exec-onbu7auu",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-03T06:03:04.983Z",
+      "updatedAt": "2026-12-03T06:03:04.983Z"
+    },
+    "cookie:fp-mx75hhng-zv3qwy8m": {
+      "key": "cookie:fp-mx75hhng-zv3qwy8m",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-03T06:05:04.544Z",
+      "updatedAt": "2026-12-03T06:05:04.544Z"
+    },
+    "cookie:fp-mx75khci-9dgmqes3": {
+      "key": "cookie:fp-mx75khci-9dgmqes3",
+      "tokens": 9,
+      "totalUsed": 1,
+      "createdAt": "2026-12-03T06:07:24.117Z",
+      "updatedAt": "2026-12-03T06:07:28.646Z"
+    },
+    "cookie:fp-mx795gx8-eswwi41n": {
+      "key": "cookie:fp-mx795gx8-eswwi41n",
+      "tokens": 9,
+      "totalUsed": 1,
+      "createdAt": "2026-12-03T07:47:42.191Z",
+      "updatedAt": "2026-12-03T07:47:42.191Z"
+    },
+    "cookie:fp-mx796o2r-3wcyt7ak": {
+      "key": "cookie:fp-mx796o2r-3wcyt7ak",
+      "tokens": 9,
+      "totalUsed": 1,
+      "createdAt": "2026-12-03T07:48:38.118Z",
+      "updatedAt": "2026-12-03T07:48:38.118Z"
+    },
+    "cookie:fp-mx798imy-3sph3wwl": {
+      "key": "cookie:fp-mx798imy-3sph3wwl",
+      "tokens": 9,
+      "totalUsed": 1,
+      "createdAt": "2026-12-03T07:50:04.381Z",
+      "updatedAt": "2026-12-03T07:50:04.381Z"
+    },
+    "cookie:fp-mx799hm6-q8gk35bw": {
+      "key": "cookie:fp-mx799hm6-q8gk35bw",
+      "tokens": 9,
+      "totalUsed": 1,
+      "createdAt": "2026-12-03T07:50:49.713Z",
+      "updatedAt": "2026-12-03T07:50:49.713Z"
+    },
+    "cookie:fp-mx7c1lcm-v0eptw4p": {
+      "key": "cookie:fp-mx7c1lcm-v0eptw4p",
+      "tokens": 9,
+      "totalUsed": 1,
+      "createdAt": "2026-12-03T09:08:40.153Z",
+      "updatedAt": "2026-12-03T09:08:40.153Z"
+    },
+    "cookie:fp-mx7c2l8r-nsatv4eq": {
+      "key": "cookie:fp-mx7c2l8r-nsatv4eq",
+      "tokens": 6,
+      "totalUsed": 4,
+      "createdAt": "2026-12-03T09:09:26.670Z",
+      "updatedAt": "2026-12-03T09:10:07.412Z"
+    },
+    "cookie:fp-mx7c56en-dnw67djd": {
+      "key": "cookie:fp-mx7c56en-dnw67djd",
+      "tokens": 6,
+      "totalUsed": 4,
+      "createdAt": "2026-12-03T09:11:27.410Z",
+      "updatedAt": "2026-12-03T09:11:27.410Z"
+    },
+    "cookie:fp-mx7c5u19-lfhyqjur": {
+      "key": "cookie:fp-mx7c5u19-lfhyqjur",
+      "tokens": 3,
+      "totalUsed": 7,
+      "createdAt": "2026-12-03T09:11:58.032Z",
+      "updatedAt": "2026-12-03T09:12:37.416Z"
+    },
+    "cookie:fp-mx7c8dtm-g44qtxf2": {
+      "key": "cookie:fp-mx7c8dtm-g44qtxf2",
+      "tokens": 3,
+      "totalUsed": 7,
+      "createdAt": "2026-12-03T09:13:56.988Z",
+      "updatedAt": "2026-12-03T09:13:56.988Z"
+    },
+    "cookie:fp-mx7c9z3y-e1q67tu3": {
+      "key": "cookie:fp-mx7c9z3y-e1q67tu3",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-03T09:15:11.236Z",
+      "updatedAt": "2026-12-03T09:15:31.891Z"
+    },
+    "cookie:fp-mx7ccxw0-p1pw4txn": {
+      "key": "cookie:fp-mx7ccxw0-p1pw4txn",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-03T09:17:29.621Z",
+      "updatedAt": "2026-12-03T09:17:29.621Z"
+    },
+    "cookie:fp-mx7cet01-y4xmbyr7": {
+      "key": "cookie:fp-mx7cet01-y4xmbyr7",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-03T09:18:56.595Z",
+      "updatedAt": "2026-12-03T09:18:56.595Z"
+    },
+    "cookie:fp-mx7ch3ed-u0wt82e3": {
+      "key": "cookie:fp-mx7ch3ed-u0wt82e3",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-03T09:20:43.384Z",
+      "updatedAt": "2026-12-03T09:20:43.384Z"
+    },
+    "cookie:fp-mx7ci4aq-8pqhkhwd": {
+      "key": "cookie:fp-mx7ci4aq-8pqhkhwd",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-03T09:21:31.205Z",
+      "updatedAt": "2026-12-03T09:21:31.205Z"
+    },
+    "cookie:fp-mx7co9xa-y89kxp8m": {
+      "key": "cookie:fp-mx7co9xa-y89kxp8m",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-03T09:26:18.434Z",
+      "updatedAt": "2026-12-03T09:26:18.434Z"
+    },
+    "cookie:fp-mx7cokzz-1dsf0aqk": {
+      "key": "cookie:fp-mx7cokzz-1dsf0aqk",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-03T09:26:32.786Z",
+      "updatedAt": "2026-12-03T09:26:32.786Z"
+    },
+    "cookie:fp-mx7cszti-6na2szr0": {
+      "key": "cookie:fp-mx7cszti-6na2szr0",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-03T09:29:58.618Z",
+      "updatedAt": "2026-12-03T09:29:58.618Z"
+    },
+    "ip:146.70.186.172": {
+      "key": "ip:146.70.186.172",
+      "tokens": 10,
+      "totalUsed": 0,
+      "createdAt": "2026-12-10T14:15:37.111Z",
+      "updatedAt": "2026-12-10T14:15:37.111Z"
+    },
+    "cookie:fp-mxhnmkxs-7amcoiev": {
+      "key": "cookie:fp-mxhnmkxs-7amcoiev",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:30:36.933Z",
+      "updatedAt": "2026-12-10T14:30:36.933Z"
+    },
+    "cookie:fp-mxhnnope-55sfbm59": {
+      "key": "cookie:fp-mxhnnope-55sfbm59",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:31:28.469Z",
+      "updatedAt": "2026-12-10T14:31:28.469Z"
+    },
+    "cookie:fp-mxhnovhh-gvpn8q7w": {
+      "key": "cookie:fp-mxhnovhh-gvpn8q7w",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:32:23.914Z",
+      "updatedAt": "2026-12-10T14:32:23.914Z"
+    },
+    "cookie:fp-mxhntzyy-t8a5lu9d": {
+      "key": "cookie:fp-mxhntzyy-t8a5lu9d",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:36:23.006Z",
+      "updatedAt": "2026-12-10T14:36:23.006Z"
+    },
+    "cookie:fp-mxhnvzbr-sbnqa4pv": {
+      "key": "cookie:fp-mxhnvzbr-sbnqa4pv",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:37:55.483Z",
+      "updatedAt": "2026-12-10T14:37:55.483Z"
+    },
+    "cookie:fp-mxho4ngr-4hojheq5": {
+      "key": "cookie:fp-mxho4ngr-4hojheq5",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:44:40.014Z",
+      "updatedAt": "2026-12-10T14:44:40.014Z"
+    },
+    "cookie:fp-mxhofbsm-dyv0m35n": {
+      "key": "cookie:fp-mxhofbsm-dyv0m35n",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:52:58.105Z",
+      "updatedAt": "2026-12-10T14:52:58.105Z"
+    },
+    "cookie:fp-mxhogn77-pvs37kbz": {
+      "key": "cookie:fp-mxhogn77-pvs37kbz",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:53:59.542Z",
+      "updatedAt": "2026-12-10T14:53:59.542Z"
+    },
+    "cookie:fp-mxholna8-kmqieyb6": {
+      "key": "cookie:fp-mxholna8-kmqieyb6",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:57:52.931Z",
+      "updatedAt": "2026-12-10T14:57:52.931Z"
+    },
+    "cookie:fp-mxhonfbu-omorv262": {
+      "key": "cookie:fp-mxhonfbu-omorv262",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T14:59:15.934Z",
+      "updatedAt": "2026-12-10T14:59:15.934Z"
+    },
+    "cookie:fp-mxhu1r5w-c4zfz9vt": {
+      "key": "cookie:fp-mxhu1r5w-c4zfz9vt",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T17:30:22.537Z",
+      "updatedAt": "2026-12-10T17:30:22.537Z"
+    },
+    "cookie:fp-mxhu6vxj-d89kkf9i": {
+      "key": "cookie:fp-mxhu6vxj-d89kkf9i",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T17:34:21.995Z",
+      "updatedAt": "2026-12-10T17:34:21.995Z"
+    },
+    "cookie:fp-mxhu8n31-665035bd": {
+      "key": "cookie:fp-mxhu8n31-665035bd",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T17:35:43.841Z",
+      "updatedAt": "2026-12-10T17:35:43.841Z"
+    },
+    "cookie:fp-mxhua2bc-2d7tq19h": {
+      "key": "cookie:fp-mxhua2bc-2d7tq19h",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T17:36:50.235Z",
+      "updatedAt": "2026-12-10T17:36:50.235Z"
+    },
+    "cookie:fp-mxhuz0uo-5g60q7by": {
+      "key": "cookie:fp-mxhuz0uo-5g60q7by",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T17:56:14.740Z",
+      "updatedAt": "2026-12-10T17:56:14.740Z"
+    },
+    "cookie:fp-mxhv0zqf-rs9f5u9w": {
+      "key": "cookie:fp-mxhv0zqf-rs9f5u9w",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T17:57:46.601Z",
+      "updatedAt": "2026-12-10T17:57:46.601Z"
+    },
+    "cookie:fp-mxhv322e-vr1z2mie": {
+      "key": "cookie:fp-mxhv322e-vr1z2mie",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T17:59:22.936Z",
+      "updatedAt": "2026-12-10T17:59:22.936Z"
+    },
+    "cookie:fp-mxhv3u13-ext34yoo": {
+      "key": "cookie:fp-mxhv3u13-ext34yoo",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T17:59:59.178Z",
+      "updatedAt": "2026-12-10T17:59:59.178Z"
+    },
+    "cookie:fp-mxhv5q10-l93x8isa": {
+      "key": "cookie:fp-mxhv5q10-l93x8isa",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T18:01:27.303Z",
+      "updatedAt": "2026-12-10T18:01:27.303Z"
+    },
+    "cookie:fp-mxi06idw-wwm6jsc4": {
+      "key": "cookie:fp-mxi06idw-wwm6jsc4",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-10T20:22:02.136Z",
+      "updatedAt": "2026-12-10T20:22:02.136Z"
     }
   },
-  "totalPromptsGenerated": 0,
-  "totalTokensConsumed": 0,
+  "totalPromptsGenerated": 10,
+  "totalTokensConsumed": 24,
   "appliedMigrations": [
     "001_init_core_tables_if_not_exists",
-    "002_add_national_id_and_oauth_columns_safely"
+    "002_add_national_id_and_oauth_columns_safely",
+    "003_add_ai_engine_config_table"
   ],
-  "updatedAt": "2026-10-29T23:00:18.672Z"
+  "aiConfig": {
+    "baseUrl": "https://api.gapgpt.ir/v1",
+    "apiKey": "",
+    "tier1Model": "gpt-4o-mini",
+    "tier2Model": "claude-sonnet-4-6",
+    "tier3Model": "claude-opus-4-7",
+    "updatedAt": "2026-12-10T20:22:05.121Z"
+  },
+  "updatedAt": "2026-12-10T20:22:05.121Z"
 }

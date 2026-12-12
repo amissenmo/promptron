@@ -3,6 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Keep global referrer Firebase-Auth-safe; all outbound AI agent launches strictly enforce referrerPolicy="no-referrer" + rel="noopener noreferrer" -->
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <script>
+      (function () {
+        try {
+          var root = document.documentElement;
+          var savedTheme = window.localStorage.getItem('promptron_theme');
+          var resolvedTheme =
+            savedTheme === 'dark' || savedTheme === 'light'
+              ? savedTheme
+              : window.matchMedia &&
+                window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
+          root.classList.toggle('dark', resolvedTheme === 'dark');
+          root.dataset.theme = resolvedTheme;
+
+          var savedLang = window.localStorage.getItem('promptron_lang');
+          var resolvedLang = savedLang === 'en' ? 'en' : 'fa';
+          root.lang = resolvedLang;
+          root.dir = resolvedLang === 'fa' ? 'rtl' : 'ltr';
+        } catch (e) {}
+      })();
+    </script>
     <title>Promptron | پلتفرم تخصصی ساخت پرامت، مهندسی پرامت و ایجنت هوش مصنوعی (AI)</title>
     <meta name="description" content="Promptron (پرامپترون) — پلتفرم تخصصی ساخت پرامت، پرامت نویسی، مهندسی پرامت و ایجنت هوش مصنوعی (ai) با مسیریابی هوشمند ۳ لایه و پشتیبانی دوزبانه فارسی و انگلیسی." />
     <meta name="keywords" content="promptron, پرامت, پرامت نویسی, ساخت پرامت, مهندسی پرامت, هوش مصنوعی, ایجنت, ai, پرامپت, مهندسی پرامپت" />

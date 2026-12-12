@@ -1,4 +1,9 @@
-import { GeneratedPromptItem, buildCleanPromptPair } from './promptEngine';
+import {
+  CategoryId,
+  GeneratedPromptItem,
+  PromptThreadStep,
+  buildCleanPromptPair,
+} from './promptEngine';
 
 export type UserRole = 'customer' | 'admin';
 
@@ -22,6 +27,7 @@ export interface SaasUser {
   totalValidityDays: number;
   status: 'active' | 'banned';
   createdAt: string;
+  lastLoginAt?: string;
 }
 
 export interface PackagePlan {
@@ -54,6 +60,7 @@ export interface PaymentOrder {
   tokens: number;
   durationDays: number;
   amountToman: number;
+  paidAmountToman?: number;
   depositorName: string;
   cardLast4: string;
   trackingCode: string;
@@ -63,7 +70,32 @@ export interface PaymentOrder {
   status: OrderStatus;
   rejectionReason?: string;
   createdAt: string;
+  createdAtIso?: string;
   reviewedAt?: string;
+  reviewedAtIso?: string;
+  reviewedBy?: string;
+}
+
+export interface AdminAuditLogEntry {
+  id: string;
+  action:
+    | 'user_updated'
+    | 'tokens_adjusted'
+    | 'order_approved'
+    | 'order_rejected'
+    | 'user_ban_toggled'
+    | 'user_deleted'
+    | 'settings_updated'
+    | 'ai_config_updated'
+    | 'data_purged';
+  actorName: string;
+  targetType: 'user' | 'order' | 'ticket' | 'system' | 'settings';
+  targetId: string;
+  summaryFa: string;
+  summaryEn: string;
+  createdAt: string;
+  createdAtIso: string;
+  metadata?: Record<string, string | number | boolean>;
 }
 
 export type TicketDepartment =
@@ -160,6 +192,15 @@ export interface BlogArticle {
   comments: BlogComment[];
 }
 
+export interface PromptProjectThreadRecord {
+  id: string;
+  title: string;
+  category: CategoryId;
+  customDomain?: string;
+  updatedAt: string;
+  steps: PromptThreadStep[];
+}
+
 export interface SaasDatabaseState {
   settings: PlatformSettings;
   packages: PackagePlan[];
@@ -168,7 +209,9 @@ export interface SaasDatabaseState {
   tickets: SupportTicket[];
   notifications: AdminNotificationItem[];
   promptsByUser: Record<string, GeneratedPromptItem[]>;
+  threadsByUser?: Record<string, PromptProjectThreadRecord[]>;
   articles: BlogArticle[];
+  auditLogs?: AdminAuditLogEntry[];
 }
 
 const STORAGE_KEY = 'promptron_saas_db_v10_live';
@@ -584,7 +627,9 @@ export function createInitialSaasDatabase(): SaasDatabaseState {
       'usr-102': [samplePrompt2, samplePrompt1],
       'usr-103': [samplePrompt1],
     },
+    threadsByUser: {},
     articles,
+    auditLogs: [],
   };
 }
 
@@ -602,7 +647,9 @@ export function createProductionSaasDatabase(): SaasDatabaseState {
     tickets: [],
     notifications: [],
     promptsByUser: {},
+    threadsByUser: {},
     articles: base.articles.map((art) => ({ ...art, comments: [] })),
+    auditLogs: [],
   };
 }
 
@@ -889,8 +936,10 @@ export function provisionOrFetchGoogleUser(
   input: {
     uid: string;
     email: string;
-    fullName: string;
+    fullName?: string;
+    displayName?: string;
     photoUrl?: string;
+    photoURL?: string;
   }
 ): {
   success: boolean;
@@ -902,6 +951,10 @@ export function provisionOrFetchGoogleUser(
 } {
   const email = (input.email || '').trim().toLowerCase();
   const uid = (input.uid || '').trim();
+  const incomingName = (input.displayName || input.fullName || '').trim();
+  const incomingPhoto = (input.photoURL || input.photoUrl || '').trim() || undefined;
+  const nowIso = new Date().toISOString();
+
   if (!email || !email.includes('@')) {
     return {
       success: false,
@@ -934,13 +987,15 @@ export function provisionOrFetchGoogleUser(
       };
     }
 
+    // Strictly preserve tokens, role, activePackageTitle*, remainingDays, totalValidityDays, and prompt history
     const refreshedUser: SaasUser = {
       ...existingUser,
-      fullName: input.fullName.trim() || existingUser.fullName,
-      photoUrl: input.photoUrl || existingUser.photoUrl,
+      fullName: incomingName || existingUser.fullName,
+      photoUrl: incomingPhoto || existingUser.photoUrl,
       googleUid: uid || existingUser.googleUid,
       authProvider: 'google',
       role: isAdminEmail ? 'admin' : existingUser.role,
+      lastLoginAt: nowIso,
     };
 
     const updatedDb: SaasDatabaseState = {
@@ -977,13 +1032,13 @@ export function provisionOrFetchGoogleUser(
   const newUser: SaasUser = {
     id: newUserId,
     role: isAdminEmail ? 'admin' : 'customer',
-    fullName: input.fullName.trim() || candidateUsername,
+    fullName: incomingName || candidateUsername,
     username: candidateUsername,
     email,
     mobile: '',
     password: `oauth_${uid || Date.now()}`,
-    bio: 'حساب متصل به Google OAuth',
-    photoUrl: input.photoUrl,
+    bio: '',
+    photoUrl: incomingPhoto,
     authProvider: 'google',
     googleUid: uid,
     tokens: isAdminEmail ? 9999 : 10,
@@ -997,6 +1052,7 @@ export function provisionOrFetchGoogleUser(
     totalValidityDays: isAdminEmail ? 365 : 7,
     status: 'active',
     createdAt: nowStr,
+    lastLoginAt: nowIso,
   };
 
   const newNotif: AdminNotificationItem = {
@@ -1033,6 +1089,50 @@ export function provisionOrFetchGoogleUser(
   };
 }
 
+export const MAX_RECEIPT_IMAGE_BYTES = 4 * 1024 * 1024; // 4 MB
+
+export function validateReceiptImageDataUrl(dataUrl: string): {
+  valid: boolean;
+  errorFa?: string;
+  errorEn?: string;
+} {
+  const trimmed = (dataUrl || '').trim();
+  if (!trimmed) {
+    return {
+      valid: false,
+      errorFa: 'لطفاً تصویر فیش واریزی یا اسکرین‌شات پرداخت را بارگذاری نمایید.',
+      errorEn: 'Please upload the payment receipt image.',
+    };
+  }
+  const match = trimmed.match(
+    /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml)(;charset=[^;,]+)?(;base64|,)/i
+  );
+  if (!match) {
+    return {
+      valid: false,
+      errorFa:
+        'فرمت فایل تصویر معتبر نیست. لطفاً فایل PNG، JPG یا WEBP انتخاب کنید.',
+      errorEn:
+        'Unsupported receipt image format. Please upload a PNG, JPG, or WEBP image.',
+    };
+  }
+  const isBase64 = trimmed.includes(';base64,');
+  const commaIdx = trimmed.indexOf(',');
+  const payload = commaIdx >= 0 ? trimmed.slice(commaIdx + 1) : '';
+  const estimatedBytes = isBase64
+    ? Math.floor((payload.length * 3) / 4)
+    : payload.length;
+  if (estimatedBytes > MAX_RECEIPT_IMAGE_BYTES) {
+    return {
+      valid: false,
+      errorFa:
+        'حجم تصویر فیش نباید بیشتر از ۴ مگابایت باشد. لطفاً تصویر کم‌حجم‌تری بارگذاری کنید.',
+      errorEn: 'Receipt image exceeds the 4 MB size limit. Please upload a smaller image.',
+    };
+  }
+  return { valid: true };
+}
+
 /**
  * Submits a payment receipt order in 'pending' status WITHOUT adding tokens yet.
  * Tokens & validity days are only added when the Admin approves the order.
@@ -1047,6 +1147,7 @@ export function submitReceiptOrder(
     trackingCode: string;
     paymentDateTime: string;
     receiptImageDataUrl: string;
+    paidAmountToman?: number;
     notes?: string;
   }
 ): {
@@ -1064,22 +1165,32 @@ export function submitReceiptOrder(
   ) {
     return {
       success: false,
-      errorFa: 'لطفاً تمام مشخصات واریز (نام واریزکننده، ۴ رقم آخر کارت، شماره پیگیری و زمان واریز) را وارد کنید.',
+      errorFa:
+        'لطفاً تمام مشخصات واریز (نام واریزکننده، ۴ رقم آخر کارت، شماره پیگیری و زمان واریز) را وارد کنید.',
       errorEn: 'Please fill in all payment receipt details.',
     };
   }
 
-  if (!params.receiptImageDataUrl) {
+  const imageCheck = validateReceiptImageDataUrl(params.receiptImageDataUrl);
+  if (!imageCheck.valid) {
     return {
       success: false,
-      errorFa: 'لطفاً تصویر فیش واریزی یا اسکرین‌شات پرداخت را بارگذاری نمایید.',
-      errorEn: 'Please upload the payment receipt image.',
+      errorFa: imageCheck.errorFa,
+      errorEn: imageCheck.errorEn,
     };
   }
 
-  const nowStr = new Date().toLocaleDateString('fa-IR');
+  const nowDate = new Date();
+  const nowStr = nowDate.toLocaleDateString('fa-IR');
+  const nowIso = nowDate.toISOString();
+  const resolvedAmount =
+    params.paidAmountToman !== undefined &&
+    Number(params.paidAmountToman) > 0
+      ? Math.round(Number(params.paidAmountToman))
+      : params.pkg.priceToman;
+
   const order: PaymentOrder = {
-    id: `ORD-${Math.floor(1000 + Math.random() * 9000)}`,
+    id: `ORD-${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 89)}`,
     userId: params.user.id,
     userFullName: params.user.fullName,
     userEmail: params.user.email,
@@ -1089,7 +1200,8 @@ export function submitReceiptOrder(
     packageTitleEn: params.pkg.titleEn,
     tokens: params.pkg.tokens,
     durationDays: params.pkg.durationDays,
-    amountToman: params.pkg.priceToman,
+    amountToman: resolvedAmount,
+    paidAmountToman: resolvedAmount,
     depositorName: params.depositorName.trim(),
     cardLast4: params.cardLast4.trim(),
     trackingCode: params.trackingCode.trim(),
@@ -1098,13 +1210,14 @@ export function submitReceiptOrder(
     notes: params.notes?.trim() || '',
     status: 'pending',
     createdAt: nowStr,
+    createdAtIso: nowIso,
   };
 
   const notif: AdminNotificationItem = {
-    id: `notif-${Date.now()}`,
+    id: `notif-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
     type: 'payment_receipt',
-    titleFa: `فیش واریزی جدید (${params.pkg.priceFormattedFa}) توسط ${params.user.fullName}`,
-    titleEn: `New Payment Receipt (${params.pkg.priceFormattedEn}) from ${params.user.fullName}`,
+    titleFa: `فیش واریزی جدید (${resolvedAmount.toLocaleString('fa-IR')} تومان) توسط ${params.user.fullName}`,
+    titleEn: `New Payment Receipt (${resolvedAmount.toLocaleString('en-US')} Toman) from ${params.user.fullName}`,
     detailFa: `بسته: ${params.pkg.titleFa} | کد پیگیری: ${order.trackingCode} | در انتظار تایید مدیریت`,
     detailEn: `Package: ${params.pkg.titleEn} | Ref: ${order.trackingCode} | Pending Admin Approval`,
     targetEmail: db.settings.adminNotificationEmail,
@@ -1130,54 +1243,99 @@ export function submitReceiptOrder(
 }
 
 /**
- * Admin approves a pending receipt order:
- * 1. Marks order as 'approved'
- * 2. Automatically adds the package's tokens and durationDays to the customer's account
- * 3. Logs an approval event
+ * Admin approves a pending receipt order (strictly idempotent — only pending orders transition):
+ * 1. Verifies order.status === 'pending' (prevents double-crediting & blocks approving rejected orders)
+ * 2. Marks order as 'approved' with reviewedAt/reviewedBy
+ * 3. Atomically adds the package's tokens and durationDays and activates the purchased plan
+ * 4. Marks the corresponding payment_receipt notification as read and logs an audit entry
  */
 export function approveOrderByAdmin(
   db: SaasDatabaseState,
-  orderId: string
+  orderId: string,
+  reviewedBy: string = 'Admin'
 ): SaasDatabaseState {
   const targetOrder = db.orders.find((o) => o.id === orderId);
-  if (!targetOrder || targetOrder.status === 'approved') {
+  if (!targetOrder || targetOrder.status !== 'pending') {
     return db;
   }
 
-  const nowStr = new Date().toLocaleDateString('fa-IR');
+  const nowDate = new Date();
+  const nowStr = nowDate.toLocaleDateString('fa-IR');
+  const nowIso = nowDate.toISOString();
+  const matchedPkg = db.packages.find((p) => p.id === targetOrder.packageId);
+  const tokensToCredit = Math.max(
+    0,
+    Math.round(Number(targetOrder.tokens ?? matchedPkg?.tokens ?? 0) || 0)
+  );
+  const daysToCredit = Math.max(
+    0,
+    Math.round(
+      Number(targetOrder.durationDays ?? matchedPkg?.durationDays ?? 0) || 0
+    )
+  );
 
   const updatedOrders: PaymentOrder[] = db.orders.map((o) =>
     o.id === orderId
       ? {
           ...o,
+          tokens: tokensToCredit,
+          durationDays: daysToCredit,
           status: 'approved',
           rejectionReason: undefined,
           reviewedAt: nowStr,
+          reviewedAtIso: nowIso,
+          reviewedBy,
         }
       : o
   );
 
+  const hasExactIdMatch = db.users.some((u) => u.id === targetOrder.userId);
+  const normalizedOrderEmail = (targetOrder.userEmail || '')
+    .trim()
+    .toLowerCase();
+
+  let creditedUserAfter: SaasUser | undefined;
   const updatedUsers: SaasUser[] = db.users.map((u) => {
-    if (u.id !== targetOrder.userId) return u;
-    const nextTokens = u.tokens + targetOrder.tokens;
-    const nextDays = u.remainingDays + targetOrder.durationDays;
-    return {
+    const isTargetUser = hasExactIdMatch
+      ? u.id === targetOrder.userId
+      : Boolean(
+          normalizedOrderEmail &&
+            u.email.trim().toLowerCase() === normalizedOrderEmail
+        );
+    if (!isTargetUser) return u;
+
+    const currentTokens = Math.max(0, Math.round(Number(u.tokens) || 0));
+    const currentDays = Math.max(0, Math.round(Number(u.remainingDays) || 0));
+    const nextTokens = currentTokens + tokensToCredit;
+    const nextDays = currentDays + daysToCredit;
+    creditedUserAfter = {
       ...u,
       tokens: nextTokens,
       remainingDays: nextDays,
-      totalValidityDays: Math.max(nextDays, targetOrder.durationDays),
-      activePackageTitleFa: targetOrder.packageTitleFa,
-      activePackageTitleEn: targetOrder.packageTitleEn,
+      totalValidityDays: Math.max(
+        Number(u.totalValidityDays) || 0,
+        nextDays,
+        daysToCredit
+      ),
+      activePackageTitleFa:
+        targetOrder.packageTitleFa ||
+        matchedPkg?.titleFa ||
+        u.activePackageTitleFa,
+      activePackageTitleEn:
+        targetOrder.packageTitleEn ||
+        matchedPkg?.titleEn ||
+        u.activePackageTitleEn,
     };
+    return creditedUserAfter;
   });
 
   const approvalNotif: AdminNotificationItem = {
-    id: `notif-${Date.now()}`,
+    id: `notif-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
     type: 'order_approved',
-    titleFa: `تایید فیش #${targetOrder.id} و شارژ +${targetOrder.tokens} توکن برای ${targetOrder.userFullName}`,
-    titleEn: `Approved Order #${targetOrder.id} (+${targetOrder.tokens} tokens for ${targetOrder.userFullName})`,
-    detailFa: `${targetOrder.durationDays} روز اعتبار و ${targetOrder.tokens} توکن به حساب مشتری اضافه شد.`,
-    detailEn: `Added ${targetOrder.durationDays} validity days and ${targetOrder.tokens} tokens to customer.`,
+    titleFa: `تایید فیش #${targetOrder.id} و شارژ +${tokensToCredit} توکن برای ${targetOrder.userFullName}`,
+    titleEn: `Approved Order #${targetOrder.id} (+${tokensToCredit} tokens for ${targetOrder.userFullName})`,
+    detailFa: `${daysToCredit} روز اعتبار و ${tokensToCredit} توکن به حساب مشتری اضافه شد.`,
+    detailEn: `Added ${daysToCredit} validity days and ${tokensToCredit} tokens to customer.`,
     targetEmail: db.settings.adminNotificationEmail,
     createdAt: nowStr,
     read: true,
@@ -1185,23 +1343,84 @@ export function approveOrderByAdmin(
     targetEntityId: targetOrder.id,
   };
 
+  // Mark matching pending receipt notification as read so unread count drops immediately
+  const updatedNotifications = db.notifications.map((n) =>
+    n.targetEntityId === orderId && n.type === 'payment_receipt'
+      ? { ...n, read: true }
+      : n
+  );
+
+  const auditEntry: AdminAuditLogEntry = {
+    id: `aud-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
+    action: 'order_approved',
+    actorName: reviewedBy,
+    targetType: 'order',
+    targetId: targetOrder.id,
+    summaryFa: `تایید فیش #${targetOrder.id} (${targetOrder.userFullName}) — شارژ +${tokensToCredit} توکن و +${daysToCredit} روز (${targetOrder.amountToman.toLocaleString('fa-IR')} تومان)`,
+    summaryEn: `Approved receipt #${targetOrder.id} (${targetOrder.userFullName}) — credited +${tokensToCredit} tokens & +${daysToCredit} days (${targetOrder.amountToman.toLocaleString('en-US')} Toman)`,
+    createdAt: nowStr,
+    createdAtIso: nowIso,
+    metadata: {
+      userId: targetOrder.userId,
+      tokensCredited: tokensToCredit,
+      daysCredited: daysToCredit,
+      amountToman: targetOrder.amountToman,
+      newTokenBalance: creditedUserAfter?.tokens ?? tokensToCredit,
+    },
+  };
+
   return {
     ...db,
     orders: updatedOrders,
     users: updatedUsers,
-    notifications: [approvalNotif, ...db.notifications],
+    notifications: [approvalNotif, ...updatedNotifications],
+    auditLogs: [auditEntry, ...(db.auditLogs || [])].slice(0, 500),
   };
 }
 
 /**
- * Admin rejects a payment receipt with a specific reason visible to the customer
+ * Admin rejects a pending payment receipt with a specific reason visible to the customer
  */
 export function rejectOrderByAdmin(
   db: SaasDatabaseState,
   orderId: string,
-  reason: string
+  reason: string,
+  reviewedBy: string = 'Admin'
 ): SaasDatabaseState {
-  const nowStr = new Date().toLocaleDateString('fa-IR');
+  const targetOrder = db.orders.find((o) => o.id === orderId);
+  if (!targetOrder || targetOrder.status !== 'pending') {
+    return db;
+  }
+
+  const nowDate = new Date();
+  const nowStr = nowDate.toLocaleDateString('fa-IR');
+  const nowIso = nowDate.toISOString();
+  const cleanReason =
+    reason.trim() ||
+    'شماره پیگیری یا تصویر فیش واریزی قابل تایید نبود. لطفاً مجدداً بررسی کنید.';
+
+  const updatedNotifications = db.notifications.map((n) =>
+    n.targetEntityId === orderId && n.type === 'payment_receipt'
+      ? { ...n, read: true }
+      : n
+  );
+
+  const auditEntry: AdminAuditLogEntry = {
+    id: `aud-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
+    action: 'order_rejected',
+    actorName: reviewedBy,
+    targetType: 'order',
+    targetId: targetOrder.id,
+    summaryFa: `رد فیش #${targetOrder.id} (${targetOrder.userFullName}) — علت: ${cleanReason}`,
+    summaryEn: `Rejected receipt #${targetOrder.id} (${targetOrder.userFullName}) — reason: ${cleanReason}`,
+    createdAt: nowStr,
+    createdAtIso: nowIso,
+    metadata: {
+      userId: targetOrder.userId,
+      amountToman: targetOrder.amountToman,
+    },
+  };
+
   return {
     ...db,
     orders: db.orders.map((o) =>
@@ -1209,13 +1428,15 @@ export function rejectOrderByAdmin(
         ? {
             ...o,
             status: 'rejected',
-            rejectionReason:
-              reason.trim() ||
-              'شماره پیگیری یا تصویر فیش واریزی قابل تایید نبود. لطفاً مجدداً بررسی کنید.',
+            rejectionReason: cleanReason,
             reviewedAt: nowStr,
+            reviewedAtIso: nowIso,
+            reviewedBy,
           }
         : o
     ),
+    notifications: updatedNotifications,
+    auditLogs: [auditEntry, ...(db.auditLogs || [])].slice(0, 500),
   };
 }
 
@@ -1644,11 +1865,11 @@ export function createBlogCoverSvgDataUrl(params: {
     <rect width="800" height="450" rx="24" fill="url(#grid)"/>
     <circle cx="680" cy="110" r="140" fill="${params.secondaryColor}" opacity="0.18"/>
     <circle cx="140" cy="360" r="160" fill="${params.primaryColor}" opacity="0.22"/>
-    <rect x="56" y="64" width="220" height="34" rx="17" fill="rgba(255,255,255,0.12)"/>
-    <text x="166" y="86" font-family="Plus Jakarta Sans, DejaVu Sans, sans-serif" font-size="13" font-weight="bold" fill="#93C5FD" text-anchor="middle">${safeKicker}</text>
-    <text x="56" y="175" font-family="Plus Jakarta Sans, DejaVu Sans, sans-serif" font-size="28" font-weight="bold" fill="#FFFFFF">${safeTitle}</text>
-    <rect x="56" y="220" width="120" height="4" rx="2" fill="#60A5FA"/>
-    <text x="56" y="385" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="13" fill="#CBD5E1">Promptron Editorial • AI Architecture &amp; Prompt Engineering</text>
+    <rect x="64" y="64" width="236" height="34" rx="17" fill="rgba(255,255,255,0.12)"/>
+    <text x="182" y="86" font-family="Plus Jakarta Sans, DejaVu Sans, sans-serif" font-size="12" font-weight="bold" fill="#93C5FD" text-anchor="middle">${safeKicker}</text>
+    <text x="64" y="175" font-family="Plus Jakarta Sans, DejaVu Sans, sans-serif" font-size="25" font-weight="bold" fill="#FFFFFF">${safeTitle}</text>
+    <rect x="64" y="218" width="120" height="4" rx="2" fill="#60A5FA"/>
+    <text x="64" y="385" font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="12" fill="#CBD5E1">Promptron Editorial • AI Architecture &amp; Prompt Engineering</text>
   </svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }

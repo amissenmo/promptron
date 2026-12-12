@@ -1,69 +1,73 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Calendar, Clock, ChevronRight, ChevronLeft, Check } from 'lucide-react';
 import {
-  JALALI_MONTHS_FA,
-  JALALI_MONTHS_EN,
-  getJalaliMonthLength,
-  formatJalaliDateTime,
-} from '../utils/promptEngine';
+  Calendar,
+  Clock,
+  ChevronRight,
+  ChevronLeft,
+  Check,
+  Sparkles,
+} from 'lucide-react';
+import {
+  JALALI_MONTH_NAMES_FA,
+  GREGORIAN_MONTH_NAMES_EN,
+  WEEKDAY_NAMES_FA,
+  WEEKDAY_NAMES_EN,
+  gregorianToJalali,
+  jalaliToGregorian,
+  getExactJalaliMonthLength,
+  getExactGregorianMonthLength,
+  getJalaliMonthStartOffset,
+  getGregorianMonthStartOffset,
+  formatDateTimeDisplay,
+  parseAnyDateToTimestamp,
+  toPersianDigits,
+} from '../utils/reportExporter';
 
 interface JalaliDateTimePickerProps {
   value: string;
-  onChange: (formattedValue: string) => void;
+  valueIso?: string;
+  onChange: (formattedValue: string, isoString?: string) => void;
   uiLang: 'fa' | 'en';
+  includeWeekday?: boolean;
+  showInlineNowButton?: boolean;
+  ariaLabel?: string;
+  testId?: string;
 }
 
-const WEEKDAYS_FA = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
-const WEEKDAYS_EN = ['Sa', 'Su', 'Mo', 'Tu', 'We', 'Th', 'Fr'];
+const WEEKDAY_SHORT_FA = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
+const WEEKDAY_SHORT_EN = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
 export const JalaliDateTimePicker: React.FC<JalaliDateTimePickerProps> = ({
   value,
+  valueIso,
   onChange,
   uiLang,
+  includeWeekday = true,
+  showInlineNowButton = false,
+  ariaLabel,
+  testId,
 }) => {
   const isFa = uiLang === 'fa';
   const [open, setOpen] = useState(false);
 
-  // Default to current Jalali year 1405, month 7 (Mehr), day 29
-  const [jy, setJy] = useState<number>(1405);
-  const [jm, setJm] = useState<number>(7);
-  const [jd, setJd] = useState<number>(29);
-  const [hour, setHour] = useState<number>(14);
-  const [minute, setMinute] = useState<number>(30);
+  const resolveInitialDate = (): Date => {
+    const ts =
+      parseAnyDateToTimestamp(valueIso) ?? parseAnyDateToTimestamp(value);
+    return ts !== null ? new Date(ts) : new Date();
+  };
+
+  const [selectedDate, setSelectedDate] = useState<Date>(resolveInitialDate);
+
+  // Sync internal calendar state whenever valueIso or value changes externally (e.g., presets or "Now")
+  useEffect(() => {
+    const ts =
+      parseAnyDateToTimestamp(valueIso) ?? parseAnyDateToTimestamp(value);
+    if (ts !== null && !Number.isNaN(ts)) {
+      setSelectedDate(new Date(ts));
+    }
+  }, [valueIso, value]);
 
   const containerRef = useRef<HTMLDivElement>(null);
-
-  const toFaNum = (n: number | string) => {
-    const str = String(n);
-    if (!isFa) return str;
-    const faDigits = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
-    return str.replace(/\d/g, (d) => faDigits[Number(d)]);
-  };
-
-  const applySelection = (
-    nextY: number,
-    nextM: number,
-    nextD: number,
-    nextH: number,
-    nextMin: number
-  ) => {
-    const maxDay = getJalaliMonthLength(nextY, nextM);
-    const safeDay = Math.min(nextD, maxDay);
-    setJy(nextY);
-    setJm(nextM);
-    setJd(safeDay);
-    setHour(nextH);
-    setMinute(nextMin);
-    const formatted = formatJalaliDateTime({
-      jy: nextY,
-      jm: nextM,
-      jd: safeDay,
-      hour: nextH,
-      minute: nextMin,
-      usePersianDigits: isFa,
-    });
-    onChange(formatted);
-  };
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -74,67 +78,171 @@ export const JalaliDateTimePicker: React.FC<JalaliDateTimePickerProps> = ({
         setOpen(false);
       }
     };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
   }, []);
 
-  const daysInMonth = getJalaliMonthLength(jy, jm);
-  // Deterministic weekday offset for clean visual calendar grid
-  const startOffset = (jy + jm * 2) % 7;
+  const toLocalNum = (n: number | string) =>
+    isFa ? toPersianDigits(n) : String(n);
+
+  const gy = selectedDate.getFullYear();
+  const gm = selectedDate.getMonth() + 1;
+  const gd = selectedDate.getDate();
+  const hour = selectedDate.getHours();
+  const minute = selectedDate.getMinutes();
+  const { jy, jm, jd } = gregorianToJalali(gy, gm, gd);
+
+  const activeYear = isFa ? jy : gy;
+  const activeMonth = isFa ? jm : gm;
+  const activeDay = isFa ? jd : gd;
+
+  const currentNow = new Date();
+  const currentActiveYear = isFa
+    ? gregorianToJalali(
+        currentNow.getFullYear(),
+        currentNow.getMonth() + 1,
+        currentNow.getDate()
+      ).jy
+    : currentNow.getFullYear();
+  const yearOptions = Array.from(
+    { length: 7 },
+    (_, i) => currentActiveYear - 3 + i
+  );
+  if (!yearOptions.includes(activeYear)) {
+    yearOptions.push(activeYear);
+    yearOptions.sort((a, b) => a - b);
+  }
+
+  const commitDate = (nextDate: Date) => {
+    setSelectedDate(nextDate);
+    const formatted = formatDateTimeDisplay(nextDate, uiLang, includeWeekday);
+    onChange(formatted, nextDate.toISOString());
+  };
+
+  const applyCalendarParts = (
+    nextY: number,
+    nextM: number,
+    nextD: number,
+    nextH: number,
+    nextMin: number
+  ) => {
+    if (isFa) {
+      const maxD = getExactJalaliMonthLength(nextY, nextM);
+      const safeD = Math.min(Math.max(1, nextD), maxD);
+      const g = jalaliToGregorian(nextY, nextM, safeD);
+      commitDate(new Date(g.gy, g.gm - 1, g.gd, nextH, nextMin, 0, 0));
+    } else {
+      const maxD = getExactGregorianMonthLength(nextY, nextM);
+      const safeD = Math.min(Math.max(1, nextD), maxD);
+      commitDate(new Date(nextY, nextM - 1, safeD, nextH, nextMin, 0, 0));
+    }
+  };
+
+  const handleSetNow = () => {
+    const now = new Date();
+    commitDate(now);
+  };
 
   const handlePrevMonth = () => {
-    if (jm === 1) {
-      applySelection(jy - 1, 12, jd, hour, minute);
+    if (activeMonth === 1) {
+      applyCalendarParts(activeYear - 1, 12, activeDay, hour, minute);
     } else {
-      applySelection(jy, jm - 1, jd, hour, minute);
+      applyCalendarParts(activeYear, activeMonth - 1, activeDay, hour, minute);
     }
   };
 
   const handleNextMonth = () => {
-    if (jm === 12) {
-      applySelection(jy + 1, 1, jd, hour, minute);
+    if (activeMonth === 12) {
+      applyCalendarParts(activeYear + 1, 1, activeDay, hour, minute);
     } else {
-      applySelection(jy, jm + 1, jd, hour, minute);
+      applyCalendarParts(activeYear, activeMonth + 1, activeDay, hour, minute);
     }
   };
 
-  const monthNames = isFa ? JALALI_MONTHS_FA : JALALI_MONTHS_EN;
-  const weekdayNames = isFa ? WEEKDAYS_FA : WEEKDAYS_EN;
+  const daysInMonth = isFa
+    ? getExactJalaliMonthLength(jy, jm)
+    : getExactGregorianMonthLength(gy, gm);
+  const startOffset = isFa
+    ? getJalaliMonthStartOffset(jy, jm)
+    : getGregorianMonthStartOffset(gy, gm);
+  const monthNames = isFa ? JALALI_MONTH_NAMES_FA : GREGORIAN_MONTH_NAMES_EN;
+  const weekdayHeaders = isFa ? WEEKDAY_SHORT_FA : WEEKDAY_SHORT_EN;
+  const activeWeekdayFull = isFa
+    ? WEEKDAY_NAMES_FA[selectedDate.getDay()]
+    : WEEKDAY_NAMES_EN[selectedDate.getDay()];
+
+  const displayValue =
+    value || formatDateTimeDisplay(selectedDate, uiLang, includeWeekday);
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="relative flex items-center gap-1.5" ref={containerRef}>
       <button
         type="button"
+        data-testid={testId}
         onClick={() => setOpen((prev) => !prev)}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={
-          isFa
-            ? 'انتخاب تاریخ و ساعت واریز از تقویم شمسی'
-            : 'Select Payment Date & Time from Jalali Calendar'
+          ariaLabel ||
+          (isFa
+            ? 'انتخاب تاریخ، روز و ساعت از تقویم شمسی'
+            : 'Select Date, Day & Time from Calendar')
         }
-        className="w-full px-3.5 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 hover:border-[#1A73E8] dark:hover:border-blue-400 text-xs sm:text-sm text-[#1F1F1F] dark:text-white flex items-center justify-between gap-2 cursor-pointer transition-colors"
+        className="flex-1 min-w-0 min-h-[42px] px-3 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 hover:border-[#1A73E8] dark:hover:border-blue-400 text-xs text-[#1F1F1F] dark:text-white flex items-center justify-between gap-2 cursor-pointer transition-colors"
       >
-        <span className="font-mono tabular-nums truncate">
-          {value ||
-            formatJalaliDateTime({
-              jy,
-              jm,
-              jd,
-              hour,
-              minute,
-              usePersianDigits: isFa,
-            })}
-        </span>
+        <span className="font-mono tabular-nums truncate">{displayValue}</span>
         <Calendar className="w-4 h-4 text-[#1A73E8] dark:text-blue-400 shrink-0" />
       </button>
+
+      {showInlineNowButton && (
+        <button
+          type="button"
+          onClick={handleSetNow}
+          title={
+            isFa
+              ? 'تنظیم روی تاریخ، روز و ساعت دقیق هم‌اکنون'
+              : 'Set to exact current date, day & time'
+          }
+          className="min-h-[42px] px-2.5 py-2 rounded-2xl bg-[#E8F0FE] dark:bg-blue-950/60 hover:bg-[#D2E3FC] dark:hover:bg-blue-900/60 border border-[#1A73E8]/30 text-[#1A73E8] dark:text-blue-300 text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors shrink-0"
+        >
+          {isFa ? 'هم‌اکنون' : 'Now'}
+        </button>
+      )}
 
       {open && (
         <div
           role="dialog"
-          aria-label={isFa ? 'تقویم شمسی (جلالی)' : 'Persian Jalali Calendar'}
-          className="absolute z-50 bottom-full mb-2 end-0 w-72 sm:w-80 rounded-3xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 m3-composer-shadow p-3.5 text-[#1F1F1F] dark:text-white"
+          aria-label={
+            isFa ? 'تقویم و ساعت دقیق (شمسی)' : 'Date & Time Picker (Gregorian)'
+          }
+          className="absolute z-[65] top-full mt-2 end-0 w-76 sm:w-80 max-w-[calc(100vw-2rem)] rounded-3xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 m3-composer-shadow p-3.5 text-[#1F1F1F] dark:text-white"
         >
+          {/* Current Day-of-Week Indicator */}
+          <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#F1F3F4] dark:border-gray-800">
+            <span className="text-[11px] font-bold text-[#1A73E8] dark:text-blue-400 flex items-center gap-1">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {activeWeekdayFull} ·{' '}
+                {toLocalNum(String(hour).padStart(2, '0'))}:
+                {toLocalNum(String(minute).padStart(2, '0'))}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={handleSetNow}
+              className="px-2.5 py-1 rounded-xl bg-[#E8F0FE] dark:bg-blue-950/70 hover:bg-[#D2E3FC] text-[11px] font-bold text-[#1A73E8] dark:text-blue-300 cursor-pointer"
+            >
+              {isFa ? 'هم‌اکنون (Now)' : 'Set Now'}
+            </button>
+          </div>
+
           {/* Calendar Header: Month & Year Navigation */}
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-[#F1F3F4] dark:border-gray-800">
             <button
@@ -152,10 +260,16 @@ export const JalaliDateTimePicker: React.FC<JalaliDateTimePickerProps> = ({
 
             <div className="flex items-center gap-1.5">
               <select
-                aria-label={isFa ? 'انتخاب ماه شمسی' : 'Select Jalali Month'}
-                value={jm}
+                aria-label={isFa ? 'انتخاب ماه' : 'Select Month'}
+                value={activeMonth}
                 onChange={(e) =>
-                  applySelection(jy, Number(e.target.value), jd, hour, minute)
+                  applyCalendarParts(
+                    activeYear,
+                    Number(e.target.value),
+                    activeDay,
+                    hour,
+                    minute
+                  )
                 }
                 className="px-2 py-1 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-white focus:outline-none cursor-pointer"
               >
@@ -167,16 +281,22 @@ export const JalaliDateTimePicker: React.FC<JalaliDateTimePickerProps> = ({
               </select>
 
               <select
-                aria-label={isFa ? 'انتخاب سال شمسی' : 'Select Jalali Year'}
-                value={jy}
+                aria-label={isFa ? 'انتخاب سال' : 'Select Year'}
+                value={activeYear}
                 onChange={(e) =>
-                  applySelection(Number(e.target.value), jm, jd, hour, minute)
+                  applyCalendarParts(
+                    Number(e.target.value),
+                    activeMonth,
+                    activeDay,
+                    hour,
+                    minute
+                  )
                 }
                 className="px-2 py-1 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-white focus:outline-none cursor-pointer"
               >
-                {[1404, 1405, 1406].map((yr) => (
+                {yearOptions.map((yr) => (
                   <option key={yr} value={yr}>
-                    {toFaNum(yr)}
+                    {toLocalNum(yr)}
                   </option>
                 ))}
               </select>
@@ -198,7 +318,7 @@ export const JalaliDateTimePicker: React.FC<JalaliDateTimePickerProps> = ({
 
           {/* Weekday Headers */}
           <div className="grid grid-cols-7 gap-1 text-center mt-2 mb-1">
-            {weekdayNames.map((w) => (
+            {weekdayHeaders.map((w) => (
               <span
                 key={w}
                 className="text-[11px] font-bold text-[#5F6368] dark:text-gray-400 py-0.5"
@@ -215,43 +335,57 @@ export const JalaliDateTimePicker: React.FC<JalaliDateTimePickerProps> = ({
             ))}
             {Array.from({ length: daysInMonth }).map((_, idx) => {
               const dayNum = idx + 1;
-              const isSelected = dayNum === jd;
+              const isSelected = dayNum === activeDay;
               return (
                 <button
                   key={dayNum}
                   type="button"
-                  onClick={() => applySelection(jy, jm, dayNum, hour, minute)}
-                  className={`h-7 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center justify-center ${
+                  onClick={() =>
+                    applyCalendarParts(
+                      activeYear,
+                      activeMonth,
+                      dayNum,
+                      hour,
+                      minute
+                    )
+                  }
+                  className={`h-7 rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center justify-center tabular-nums ${
                     isSelected
                       ? 'bg-[#1A73E8] text-white shadow-2xs'
                       : 'text-[#1F1F1F] dark:text-gray-200 hover:bg-[#E8F0FE] dark:hover:bg-gray-800'
                   }`}
                 >
-                  {toFaNum(dayNum)}
+                  {toLocalNum(dayNum)}
                 </button>
               );
             })}
           </div>
 
-          {/* Time Picker Row (Hour & Minute) */}
+          {/* Exact Hour & Minute Picker (00-23 : 00-59) */}
           <div className="mt-3 pt-3 border-t border-[#F1F3F4] dark:border-gray-800 flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#5F6368] dark:text-gray-300">
               <Clock className="w-3.5 h-3.5 text-[#1A73E8] dark:text-blue-400" />
-              <span>{isFa ? 'ساعت واریز:' : 'Time:'}</span>
+              <span>{isFa ? 'ساعت و دقیقه:' : 'Time (HH:mm):'}</span>
             </span>
 
             <div className="flex items-center gap-1.5" dir="ltr">
               <select
-                aria-label={isFa ? 'ساعت واریز' : 'Payment Hour'}
+                aria-label={isFa ? 'ساعت' : 'Hour'}
                 value={hour}
                 onChange={(e) =>
-                  applySelection(jy, jm, jd, Number(e.target.value), minute)
+                  applyCalendarParts(
+                    activeYear,
+                    activeMonth,
+                    activeDay,
+                    Number(e.target.value),
+                    minute
+                  )
                 }
                 className="px-2 py-1 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-mono font-bold text-[#1F1F1F] dark:text-white focus:outline-none cursor-pointer"
               >
                 {Array.from({ length: 24 }).map((_, h) => (
                   <option key={h} value={h}>
-                    {toFaNum(String(h).padStart(2, '0'))}
+                    {toLocalNum(String(h).padStart(2, '0'))}
                   </option>
                 ))}
               </select>
@@ -259,31 +393,34 @@ export const JalaliDateTimePicker: React.FC<JalaliDateTimePickerProps> = ({
                 :
               </span>
               <select
-                aria-label={isFa ? 'دقیقه واریز' : 'Payment Minute'}
+                aria-label={isFa ? 'دقیقه' : 'Minute'}
                 value={minute}
                 onChange={(e) =>
-                  applySelection(jy, jm, jd, hour, Number(e.target.value))
+                  applyCalendarParts(
+                    activeYear,
+                    activeMonth,
+                    activeDay,
+                    hour,
+                    Number(e.target.value)
+                  )
                 }
                 className="px-2 py-1 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-mono font-bold text-[#1F1F1F] dark:text-white focus:outline-none cursor-pointer"
               >
-                {Array.from({ length: 12 }).map((_, idx) => {
-                  const m = idx * 5;
-                  return (
-                    <option key={m} value={m}>
-                      {toFaNum(String(m).padStart(2, '0'))}
-                    </option>
-                  );
-                })}
+                {Array.from({ length: 60 }).map((_, m) => (
+                  <option key={m} value={m}>
+                    {toLocalNum(String(m).padStart(2, '0'))}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
-          {/* Confirm Button */}
+          {/* Footer Action Row */}
           <div className="mt-3 pt-2.5 border-t border-[#F1F3F4] dark:border-gray-800 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => applySelection(1405, 7, 29, 14, 30)}
-              className="px-3 py-1.5 rounded-xl bg-[#F1F3F4] dark:bg-gray-800 text-[11px] font-bold text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white cursor-pointer"
+              onClick={handleSetNow}
+              className="px-3 py-1.5 rounded-xl bg-[#F1F3F4] dark:bg-gray-800 text-[11px] font-bold text-[#1A73E8] dark:text-blue-400 hover:bg-[#E8F0FE] dark:hover:bg-gray-700 cursor-pointer"
             >
               {isFa ? 'امروز (هم‌اکنون)' : 'Today / Now'}
             </button>
@@ -294,7 +431,7 @@ export const JalaliDateTimePicker: React.FC<JalaliDateTimePickerProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-bold cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>{isFa ? 'تایید تاریخ و ساعت' : 'Confirm Date & Time'}</span>
+              <span>{isFa ? 'تایید' : 'Confirm'}</span>
             </button>
           </div>
         </div>

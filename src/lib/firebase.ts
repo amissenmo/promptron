@@ -144,7 +144,9 @@ export interface GoogleOAuthUserPayload {
   uid: string;
   email: string;
   fullName: string;
+  displayName?: string;
   photoUrl?: string;
+  photoURL?: string;
   idToken?: string;
 }
 
@@ -157,6 +159,13 @@ export interface FirebaseAuthErrorDetails {
 
 export interface GoogleOAuthAttemptResult {
   status: 'authenticated' | 'redirecting' | 'cancelled' | 'error';
+  user?: GoogleOAuthUserPayload;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+export interface GoogleRedirectOutcome {
+  status: 'authenticated' | 'none' | 'cancelled' | 'error';
   user?: GoogleOAuthUserPayload;
   errorCode?: string;
   errorMessage?: string;
@@ -192,12 +201,11 @@ export function extractFirebaseAuthError(
 }
 
 /**
- * Returns true if the Firebase error code indicates the user intentionally closed or cancelled the popup.
+ * Returns true if the Firebase error code indicates the user intentionally closed the popup.
  */
 export function isUserCancelledAuthError(code: string): boolean {
   return (
     code === 'auth/popup-closed-by-user' ||
-    code === 'auth/cancelled-popup-request' ||
     code === 'auth/user-cancelled'
   );
 }
@@ -221,12 +229,59 @@ export function getFriendlyAuthMaintenanceToast(
 }
 
 /**
- * Returns true if the Firebase error code indicates popup authentication is blocked or unsupported
- * and should automatically fall back to `signInWithRedirect`.
+ * Returns localized, clear user-facing error or toast copy for Firebase Auth error codes.
+ */
+export function getLocalizedAuthErrorMessage(
+  code: string,
+  uiLang: 'fa' | 'en' = 'en'
+): { message: string; isToast: boolean } {
+  const isFa = uiLang === 'fa';
+  if (code === 'auth/unauthorized-domain') {
+    return {
+      message: getFriendlyAuthMaintenanceToast(uiLang),
+      isToast: true,
+    };
+  }
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/user-cancelled') {
+    return {
+      message: isFa
+        ? 'پنجره ورود گوگل قبل از تکمیل بسته شد. هر زمان مایل بودید دوباره تلاش کنید.'
+        : 'Google sign-in popup was closed before completing. Please try again whenever ready.',
+      isToast: true,
+    };
+  }
+  if (code === 'auth/network-request-failed') {
+    return {
+      message: isFa
+        ? 'ارتباط شبکه با سرویس احراز هویت گوگل برقرار نشد. لطفاً اتصال اینترنت خود را بررسی کنید.'
+        : 'Network connection to Google Authentication failed. Please check your internet connection.',
+      isToast: false,
+    };
+  }
+  if (shouldFallbackToRedirect(code)) {
+    return {
+      message: isFa
+        ? 'پنجره پاپ‌آپ مرورگر مسدود شده است؛ در حال انتقال امن به صفحه ورود گوگل...'
+        : 'Browser popup was blocked; redirecting securely to Google sign-in...',
+      isToast: true,
+    };
+  }
+  return {
+    message: isFa
+      ? 'خطا در ارتباط با سرویس احراز هویت گوگل. لطفاً چند لحظه دیگر مجدداً تلاش کنید.'
+      : 'Google authentication encountered an error. Please try again shortly.',
+    isToast: false,
+  };
+}
+
+/**
+ * Returns true if the Firebase error code indicates popup authentication is blocked, cancelled by concurrent popup,
+ * or unsupported and should automatically fall back to `signInWithRedirect`.
  */
 export function shouldFallbackToRedirect(code: string): boolean {
   return (
     code === 'auth/popup-blocked' ||
+    code === 'auth/cancelled-popup-request' ||
     code === 'auth/operation-not-supported-in-this-environment' ||
     code === 'auth/web-storage-unsupported' ||
     code === 'auth/cross-origin-cookies'
@@ -286,7 +341,7 @@ export async function authenticateWithGoogleOAuth(): Promise<GoogleOAuthAttemptR
       return { status: 'redirecting' };
     } catch (redirectErr) {
       const details = extractFirebaseAuthError(redirectErr);
-      console.warn(
+      console.error(
         '[Promptron Firebase Auth] signInWithRedirect failed in restricted webview:',
         details
       );
@@ -310,6 +365,7 @@ export async function authenticateWithGoogleOAuth(): Promise<GoogleOAuthAttemptR
     const fullName =
       (fbUser.displayName || '').trim() ||
       (email ? email.split('@')[0] : 'Google User');
+    const photo = fbUser.photoURL || undefined;
 
     return {
       status: 'authenticated',
@@ -317,17 +373,20 @@ export async function authenticateWithGoogleOAuth(): Promise<GoogleOAuthAttemptR
         uid: fbUser.uid,
         email,
         fullName,
-        photoUrl: fbUser.photoURL || undefined,
+        displayName: fullName,
+        photoUrl: photo,
+        photoURL: photo,
         idToken,
       },
     };
   } catch (popupErr) {
     const details = extractFirebaseAuthError(popupErr);
 
-    // 1. User closed the popup window -> silently reset UI state without triggering error overlay
+    // 1. User closed the popup window -> return cancelled status + log diagnostic details
     if (isUserCancelledAuthError(details.code)) {
-      console.info(
-        `[Promptron Firebase Auth] Google sign-in popup closed by user (${details.code}).`
+      console.error(
+        `[Promptron Firebase Auth] Google sign-in popup closed by user (${details.code}):`,
+        details
       );
       return {
         status: 'cancelled',
@@ -336,7 +395,7 @@ export async function authenticateWithGoogleOAuth(): Promise<GoogleOAuthAttemptR
       };
     }
 
-    // 2. Popup blocked or environment restricts popups/cookies -> fall back gracefully to signInWithRedirect
+    // 2. Popup blocked or concurrent popup request -> fall back gracefully to signInWithRedirect
     if (shouldFallbackToRedirect(details.code)) {
       try {
         console.info(
@@ -353,7 +412,7 @@ export async function authenticateWithGoogleOAuth(): Promise<GoogleOAuthAttemptR
         };
       } catch (redirectErr) {
         const redirectDetails = extractFirebaseAuthError(redirectErr);
-        console.warn(
+        console.error(
           `[Promptron Firebase Auth] signInWithRedirect fallback encountered "${redirectDetails.code}":`,
           redirectDetails
         );
@@ -366,7 +425,7 @@ export async function authenticateWithGoogleOAuth(): Promise<GoogleOAuthAttemptR
     }
 
     // 3. Other Firebase error (e.g., auth/unauthorized-domain, auth/network-request-failed)
-    console.warn(
+    console.error(
       `[Promptron Firebase Auth] signInWithPopup encountered "${details.code}":`,
       details
     );
@@ -391,39 +450,67 @@ export async function signInWithGoogleOAuthPopup(): Promise<GoogleOAuthUserPaylo
 }
 
 /**
- * Consumes any pending `signInWithRedirect` result from Firebase Auth on application startup.
+ * Consumes any pending `signInWithRedirect` result on top-level app mount with full diagnostic outcome.
  */
-export async function consumeGoogleRedirectResult(): Promise<GoogleOAuthUserPayload | null> {
+export async function consumeGoogleRedirectResultWithDetails(): Promise<GoogleRedirectOutcome> {
   try {
+    await ensureAuthPersistence();
     const credential = await getRedirectResult(
       auth,
       browserPopupRedirectResolver
     );
-    if (!credential || !credential.user) return null;
+    if (!credential || !credential.user) {
+      return { status: 'none' };
+    }
     const fbUser = credential.user;
     const idToken = await fbUser.getIdToken();
     const email = (fbUser.email || '').trim().toLowerCase();
     const fullName =
       (fbUser.displayName || '').trim() ||
       (email ? email.split('@')[0] : 'Google User');
+    const photo = fbUser.photoURL || undefined;
 
     return {
-      uid: fbUser.uid,
-      email,
-      fullName,
-      photoUrl: fbUser.photoURL || undefined,
-      idToken,
+      status: 'authenticated',
+      user: {
+        uid: fbUser.uid,
+        email,
+        fullName,
+        displayName: fullName,
+        photoUrl: photo,
+        photoURL: photo,
+        idToken,
+      },
     };
   } catch (err) {
     const details = extractFirebaseAuthError(err);
-    if (!isUserCancelledAuthError(details.code)) {
-      console.warn(
-        `[Promptron Firebase Auth] getRedirectResult encountered "${details.code}":`,
-        details
-      );
+    console.error(
+      `[Promptron Firebase Auth] getRedirectResult encountered "${details.code}":`,
+      details
+    );
+    if (isUserCancelledAuthError(details.code)) {
+      return {
+        status: 'cancelled',
+        errorCode: details.code,
+        errorMessage: details.message,
+      };
     }
-    return null;
+    return {
+      status: 'error',
+      errorCode: details.code,
+      errorMessage: details.message,
+    };
   }
+}
+
+/**
+ * Backwards-compatible wrapper around `consumeGoogleRedirectResultWithDetails`.
+ */
+export async function consumeGoogleRedirectResult(): Promise<GoogleOAuthUserPayload | null> {
+  const outcome = await consumeGoogleRedirectResultWithDetails();
+  return outcome.status === 'authenticated' && outcome.user
+    ? outcome.user
+    : null;
 }
 
 export async function signOutFirebaseSession(): Promise<void> {

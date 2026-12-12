@@ -66,15 +66,21 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [titleFa, setTitleFa] = useState('');
   const [slug, setSlug] = useState('');
-  const [categoryFa, setCategoryFa] = useState('آموزش مهندسی پرامپت');
+  const [categoryFa, setCategoryFa] = useState(() =>
+    isFa ? 'آموزش مهندسی پرامپت' : 'Prompt Engineering Guides'
+  );
   const [excerptFa, setExcerptFa] = useState('');
-  const [contentHtmlFa, setContentHtmlFa] = useState(
-    '<h2>مقدمه و اهمیت موضوع</h2>\n<p>متن اصلی مقاله را در این بخش وارد کنید...</p>'
+  const [contentHtmlFa, setContentHtmlFa] = useState(() =>
+    isFa
+      ? '<h2>مقدمه و اهمیت موضوع</h2>\n<p>متن اصلی مقاله را در این بخش وارد کنید...</p>'
+      : '<h2>Introduction & Key Context</h2>\n<p>Write the main body of your article here...</p>'
   );
   const [coverImageUrl, setCoverImageUrl] = useState('');
   const [metaDescription, setMetaDescription] = useState('');
-  const [metaKeywords, setMetaKeywords] = useState(
-    'مهندسی پرامپت, هوش مصنوعی, بهینه‌سازی توکن, DeepSeek'
+  const [metaKeywords, setMetaKeywords] = useState(() =>
+    isFa
+      ? 'مهندسی پرامپت, هوش مصنوعی, بهینه‌سازی توکن, DeepSeek'
+      : 'Prompt Engineering, AI Agents, Token Optimization, DeepSeek'
   );
 
   // Media / Link insertion drawer state
@@ -129,14 +135,20 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
     setEditingId(undefined);
     setTitleFa('');
     setSlug('');
-    setCategoryFa('آموزش مهندسی پرامپت');
+    setCategoryFa(isFa ? 'آموزش مهندسی پرامپت' : 'Prompt Engineering Guides');
     setExcerptFa('');
     setContentHtmlFa(
-      '<h2>عنوان بخش اول مقاله</h2>\n<p>متن کامل و تخصصی مقاله را اینجا بنویسید...</p>'
+      isFa
+        ? '<h2>عنوان بخش اول مقاله</h2>\n<p>متن کامل و تخصصی مقاله را اینجا بنویسید...</p>'
+        : '<h2>Section One Heading</h2>\n<p>Write the full article content here...</p>'
     );
     setCoverImageUrl('');
     setMetaDescription('');
-    setMetaKeywords('مهندسی پرامپت, هوش مصنوعی, Promptron');
+    setMetaKeywords(
+      isFa
+        ? 'مهندسی پرامپت, هوش مصنوعی, Promptron'
+        : 'Prompt Engineering, Artificial Intelligence, Promptron'
+    );
     setEmbedType(null);
     setStatusBanner(null);
   };
@@ -314,7 +326,9 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
         body: JSON.stringify({
           title:
             titleFa.trim() ||
-            'راهنمای تخصصی مهندسی پرامپت و هوش مصنوعی',
+            (isFa
+              ? 'راهنمای تخصصی مهندسی پرامپت و هوش مصنوعی'
+              : 'Complete Guide to Prompt Engineering & AI Agents'),
           rawContent: contentHtmlFa,
           category: categoryFa,
           customerId: 'admin-cms',
@@ -441,11 +455,11 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
           <h3 className="text-sm sm:text-base font-bold text-[#1F1F1F] dark:text-white">
             {editingId
               ? isFa
-                ? 'ویرایش مقاله انتخاب‌شده'
-                : 'Edit Selected Article'
+                ? 'ویرایش مقاله'
+                : 'Edit Article'
               : isFa
-              ? 'نگارش و انتشار مقاله جدید در وبلاگ'
-              : 'Compose & Publish New Blog Article'}
+              ? 'مقاله جدید'
+              : 'New Article'}
           </h3>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -455,34 +469,30 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
               data-testid="cms-auto-seo-button"
               disabled={isAutoSeoRunning}
               onClick={handleAutoDesignAndSeoOptimize}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#1A73E8] to-[#7C3AED] hover:from-[#1557B0] hover:to-[#6D28D9] text-white text-xs font-bold shadow-xs transition-all cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-gradient-to-r from-[#1A73E8] to-[#7C3AED] hover:from-[#1557B0] hover:to-[#6D28D9] text-white text-xs font-bold shadow-xs transition-all whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
               {isAutoSeoRunning ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Wand2 className="w-3.5 h-3.5" />
               )}
-              <span>
-                {isFa
-                  ? '✨ بهینه‌سازی و سئوی خودکار متون'
-                  : '✨ Auto-Design & SEO Optimize'}
-              </span>
+              <span>{isFa ? 'سئوی خودکار' : 'Auto SEO'}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setPreviewMode((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1A73E8] dark:text-blue-400 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1A73E8] dark:text-blue-400 whitespace-nowrap cursor-pointer"
             >
               <Eye className="w-3.5 h-3.5" />
               <span>
                 {previewMode
                   ? isFa
-                    ? 'بازگشت به ویرایشگر'
-                    : 'Back to Editor'
+                    ? 'ویرایشگر'
+                    : 'Editor'
                   : isFa
-                  ? 'پیش‌نمایش زنده مقاله'
-                  : 'Live Preview'}
+                  ? 'پیش‌نمایش'
+                  : 'Preview'}
               </span>
             </button>
           </div>
@@ -495,7 +505,7 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
               htmlFor="cms-article-title"
               className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5"
             >
-              {isFa ? 'عنوان اصلی مقاله (H1) *' : 'Article Title (H1) *'}
+              {isFa ? 'عنوان مقاله (H1) *' : 'Title (H1) *'}
             </label>
             <input
               id="cms-article-title"
@@ -504,8 +514,8 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
               onChange={(e) => setTitleFa(e.target.value)}
               placeholder={
                 isFa
-                  ? 'مثلاً: آموزش جامع پرامپت‌نویسی برای مدل DeepSeek در کدنویسی'
-                  : 'e.g., Complete Guide to DeepSeek Prompt Engineering'
+                  ? 'مثلاً: راهنمای پرامپت‌نویسی برای DeepSeek'
+                  : 'e.g., DeepSeek Prompt Engineering Guide'
               }
               className="w-full px-4 py-2.5 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs sm:text-sm text-[#1F1F1F] dark:text-white focus:outline-none focus:border-[#1A73E8]"
             />
@@ -516,7 +526,7 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
               htmlFor="cms-article-category"
               className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5"
             >
-              {isFa ? 'دسته‌بندی موضوعی' : 'Category'}
+              {isFa ? 'دسته‌بندی' : 'Category'}
             </label>
             <input
               id="cms-article-category"
@@ -532,14 +542,12 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
             <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200">
-              {isFa
-                ? 'ویرایشگر غنی متن و چندرسانه‌ای (پشتیبانی از Drag & Drop مستقیم تصویر در متن) *'
-                : 'Rich Text & Multimedia Editor (Supports Direct Image Drag & Drop) *'}
+              {isFa ? 'متن مقاله *' : 'Article Body *'}
             </label>
             <span className="text-[11px] text-[#5F6368] dark:text-gray-400">
               {isFa
-                ? 'می‌توانید فایل تصویر را مستقیماً از کامپیوتر خود به داخل کادر متن بکشید و رها کنید'
-                : 'Drag and drop any image file directly into the editor zone below'}
+                ? 'تصویر را می‌توانید مستقیم داخل متن بکشید.'
+                : 'Drag & drop images directly into the editor.'}
             </span>
           </div>
 
@@ -547,7 +555,11 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
             <button
               type="button"
               onClick={() =>
-                appendHtmlSnippet('<h1>تیتر اصلی بخش (H1)</h1>')
+                appendHtmlSnippet(
+                  isFa
+                    ? '<h1>تیتر اصلی بخش (H1)</h1>'
+                    : '<h1>Main Section Heading (H1)</h1>'
+                )
               }
               title="Heading 1 (H1)"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-gray-200 hover:border-[#1A73E8] cursor-pointer"
@@ -559,7 +571,11 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
             <button
               type="button"
               onClick={() =>
-                appendHtmlSnippet('<h2>زیرتیتر تخصصی سئو (H2)</h2>')
+                appendHtmlSnippet(
+                  isFa
+                    ? '<h2>زیرتیتر تخصصی سئو (H2)</h2>'
+                    : '<h2>SEO Subheading (H2)</h2>'
+                )
               }
               title="Heading 2 (H2)"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-gray-200 hover:border-[#1A73E8] cursor-pointer"
@@ -571,7 +587,11 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
             <button
               type="button"
               onClick={() =>
-                appendHtmlSnippet('<p><strong>متن برجسته و مهم</strong></p>')
+                appendHtmlSnippet(
+                  isFa
+                    ? '<p><strong>متن برجسته و مهم</strong></p>'
+                    : '<p><strong>Highlighted key point</strong></p>'
+                )
               }
               title="Bold"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-gray-200 hover:border-[#1A73E8] cursor-pointer"
@@ -582,7 +602,11 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
 
             <button
               type="button"
-              onClick={() => appendHtmlSnippet('<p><em>متن مورب</em></p>')}
+              onClick={() =>
+                appendHtmlSnippet(
+                  isFa ? '<p><em>متن مورب</em></p>' : '<p><em>Italic emphasis</em></p>'
+                )
+              }
               title="Italic"
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-gray-200 hover:border-[#1A73E8] cursor-pointer"
             >
@@ -593,7 +617,9 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
               type="button"
               onClick={() =>
                 appendHtmlSnippet(
-                  '<ul>\n  <li>نکته کلیدی اول</li>\n  <li>نکته کلیدی دوم</li>\n</ul>'
+                  isFa
+                    ? '<ul>\n  <li>نکته کلیدی اول</li>\n  <li>نکته کلیدی دوم</li>\n</ul>'
+                    : '<ul>\n  <li>First key takeaway</li>\n  <li>Second key takeaway</li>\n</ul>'
                 )
               }
               title="List"
@@ -607,7 +633,9 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
               type="button"
               onClick={() =>
                 appendHtmlSnippet(
-                  '<blockquote>نقل قول یا نکته طلایی مهندسی پرامپت</blockquote>'
+                  isFa
+                    ? '<blockquote>نقل قول یا نکته طلایی مهندسی پرامپت</blockquote>'
+                    : '<blockquote>Key prompt engineering insight or quote</blockquote>'
                 )
               }
               title="Quote"
@@ -818,9 +846,7 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
               htmlFor="cms-article-excerpt"
               className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5"
             >
-              {isFa
-                ? 'چکیده کوتاه مقاله (نمایش در کارت‌های صفحه وبلاگ)'
-                : 'Short Article Excerpt'}
+              {isFa ? 'چکیده مقاله' : 'Excerpt'}
             </label>
             <textarea
               id="cms-article-excerpt"
@@ -829,8 +855,8 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
               onChange={(e) => setExcerptFa(e.target.value)}
               placeholder={
                 isFa
-                  ? 'خلاصه ۱ الی ۲ خطی جذاب برای نمایش در لیست مقالات...'
-                  : '1-2 sentence summary shown on the blog index...'
+                  ? 'خلاصه کوتاه ۱ تا ۲ خطی...'
+                  : '1-2 sentence summary...'
               }
               className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white"
             />
@@ -838,9 +864,7 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
 
           <div>
             <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5">
-              {isFa
-                ? 'تصویر شاخص مقاله (Drag & Drop یا لینک مستقیم)'
-                : 'Cover Image (Drag & Drop or Direct URL)'}
+              {isFa ? 'تصویر شاخص' : 'Cover Image'}
             </label>
 
             {/* Intuitive Drag & Drop Cover Image Zone */}
@@ -867,13 +891,13 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
                   <UploadCloud className="w-4 h-4 text-[#1A73E8] dark:text-blue-400 shrink-0" />
                   <span>
                     {isFa
-                      ? 'تصویر کاور را به اینجا بکشید و رها کنید (Drag & Drop)'
-                      : 'Drag & Drop cover image here or browse'}
+                      ? 'تصویر کاور را اینجا رها کنید'
+                      : 'Drop cover image or browse'}
                   </span>
                 </div>
 
-                <label className="px-3 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1A73E8] dark:text-blue-400 cursor-pointer shrink-0">
-                  <span>{isFa ? 'آپلود کاور' : 'Browse'}</span>
+                <label className="px-3 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1A73E8] dark:text-blue-400 whitespace-nowrap cursor-pointer shrink-0">
+                  <span>{isFa ? 'آپلود' : 'Browse'}</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -889,7 +913,11 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
                   dir="ltr"
                   value={coverImageUrl}
                   onChange={(e) => setCoverImageUrl(e.target.value)}
-                  placeholder="https://... (یا خالی بگذارید برای کاور گرافیکی خودکار)"
+                  placeholder={
+                    isFa
+                      ? 'https://... (خالی = کاور خودکار)'
+                      : 'https://... (blank = auto cover)'
+                  }
                   className="flex-1 px-3 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-mono text-left text-[#1F1F1F] dark:text-white"
                 />
                 {coverImageUrl && (
@@ -910,12 +938,8 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
         {/* Dedicated SEO Metadata Panel (Custom Slug, Meta Description, Meta Keywords) */}
         <div className="p-5 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800/80 border border-[#E2E8F0] dark:border-gray-700 space-y-4">
           <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#1A73E8] dark:text-blue-400">
-            <Globe className="w-4 h-4" />
-            <span>
-              {isFa
-                ? 'تنظیمات تخصصی سئو و متاتگ‌های گوگل (SEO Metadata)'
-                : 'SEO Metadata Configuration (Slug, Description & Keywords)'}
-            </span>
+            <Globe className="w-4 h-4 shrink-0" />
+            <span>{isFa ? 'تنظیمات سئو' : 'SEO Settings'}</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -924,9 +948,7 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
                 htmlFor="cms-seo-slug"
                 className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1"
               >
-                {isFa
-                  ? 'نامک اختصاصی آدرس مقاله (Custom URL Slug)'
-                  : 'Custom URL Slug'}
+                {isFa ? 'نامک (URL Slug)' : 'URL Slug'}
               </label>
               <div
                 className="flex items-center rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 overflow-hidden"
@@ -952,16 +974,18 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
                 htmlFor="cms-seo-keywords"
                 className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1"
               >
-                {isFa
-                  ? 'کلمات کلیدی و تگ‌های سئو (Meta Keywords — با ویرگول جدا کنید)'
-                  : 'Meta Keywords / Tags (comma-separated)'}
+                {isFa ? 'کلمات کلیدی (با ویرگول)' : 'Keywords (comma-separated)'}
               </label>
               <input
                 id="cms-seo-keywords"
                 type="text"
                 value={metaKeywords}
                 onChange={(e) => setMetaKeywords(e.target.value)}
-                placeholder="مهندسی پرامپت, DeepSeek, بهینه‌سازی توکن"
+                placeholder={
+                  isFa
+                    ? 'مهندسی پرامپت, DeepSeek, بهینه‌سازی توکن'
+                    : 'Prompt Engineering, DeepSeek, Token Optimization'
+                }
                 className="w-full px-3.5 py-2 rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white"
               />
             </div>
@@ -973,9 +997,7 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
                 htmlFor="cms-seo-description"
                 className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200"
               >
-                {isFa
-                  ? 'توضیحات متا برای نتایج جستجوی گوگل (Meta Description)'
-                  : 'Meta Description'}
+                {isFa ? 'توضیحات متا' : 'Meta Description'}
               </label>
               <span className="text-[11px] font-mono text-[#5F6368] dark:text-gray-400 tabular-nums">
                 {metaDescription.length} / 160
@@ -988,8 +1010,8 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
               onChange={(e) => setMetaDescription(e.target.value)}
               placeholder={
                 isFa
-                  ? 'توضیح استاندارد ۱۵۰ کاراکتری برای نمایش در نتایج گوگل (SERP)...'
-                  : '150-character SEO description for search engine snippets...'
+                  ? 'توضیح ۱۵۰ کاراکتری برای نتایج گوگل...'
+                  : '150-character search snippet...'
               }
               className="w-full px-3.5 py-2 rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white"
             />
@@ -1020,39 +1042,39 @@ export const AdminBlogCmsModule: React.FC<AdminBlogCmsModuleProps> = ({
             <button
               type="button"
               onClick={resetEditorForm}
-              className="px-4 py-2.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 text-xs font-bold text-[#5F6368] dark:text-gray-300 cursor-pointer"
+              className="px-4 py-2.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 text-xs font-bold text-[#5F6368] dark:text-gray-300 whitespace-nowrap cursor-pointer"
             >
-              {isFa ? 'انصراف از ویرایش' : 'Cancel Edit'}
+              {isFa ? 'انصراف' : 'Cancel'}
             </button>
           )}
           <button
             type="submit"
-            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer"
           >
             <Sparkles className="w-4 h-4" />
             <span>
               {editingId
                 ? isFa
-                  ? 'ذخیره تغییرات مقاله'
-                  : 'Update Article'
+                  ? 'ذخیره تغییرات'
+                  : 'Update'
                 : isFa
-                ? 'انتشار مقاله در وبلاگ'
-                : 'Publish Article'}
+                ? 'انتشار مقاله'
+                : 'Publish'}
             </span>
           </button>
         </div>
       </form>
 
       {/* Published Articles Table */}
-      <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-6">
+      <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-4 sm:p-6">
         <h3 className="text-sm sm:text-base font-bold text-[#1F1F1F] dark:text-white mb-4">
           {isFa
-            ? `مقالات منتشرشده در وبلاگ (${articles.length.toLocaleString('fa-IR')})`
-            : `Published Blog Articles (${articles.length})`}
+            ? `مقالات منتشرشده (${articles.length.toLocaleString('fa-IR')})`
+            : `Published Articles (${articles.length})`}
         </h3>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-start border-collapse">
+        <div className="w-full overflow-x-auto rounded-2xl border border-[#E2E8F0] dark:border-gray-700">
+          <table className="w-full min-w-[640px] text-start border-collapse">
             <thead>
               <tr className="border-b border-[#E2E8F0] dark:border-gray-700 text-[11px] font-bold text-[#5F6368] dark:text-gray-400">
                 <th className="py-3 px-3 text-start">

@@ -16,6 +16,115 @@ import {
   SaasUser,
   buildArticleSeoMetadata,
 } from '../utils/saasStore';
+import { parseGeneratedEditorialCoverSvg } from '../utils/uiHelpers';
+
+interface BlogCoverBannerProps {
+  coverImageUrl: string;
+  alt: string;
+  variant: 'hero' | 'card';
+}
+
+const BlogCoverBanner: React.FC<BlogCoverBannerProps> = ({
+  coverImageUrl,
+  alt,
+  variant,
+}) => {
+  const parsed = parseGeneratedEditorialCoverSvg(coverImageUrl);
+  const isHero = variant === 'hero';
+
+  if (parsed) {
+    return (
+      <div
+        data-testid={isHero ? 'blog-cover-banner' : 'blog-card-cover-banner'}
+        dir="ltr"
+        className={`w-full relative overflow-hidden flex flex-col justify-between text-left select-none ${
+          isHero
+            ? 'min-h-[190px] sm:min-h-[260px] md:min-h-[300px] p-4 sm:p-6 md:p-8'
+            : 'min-h-[168px] sm:min-h-[192px] p-4 sm:p-5'
+        }`}
+        style={{
+          background: `linear-gradient(135deg, #0F172A 0%, #1E293B 55%, ${parsed.primaryColor} 100%)`,
+        }}
+      >
+        {/* Subtle technical grid overlay */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-25"
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, rgba(255,255,255,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.12) 1px, transparent 1px)',
+            backgroundSize: '36px 36px',
+          }}
+        />
+        {/* Decorative radial accents */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-12 -right-12 w-40 h-40 sm:w-56 sm:h-56 rounded-full blur-2xl opacity-25"
+          style={{ backgroundColor: parsed.secondaryColor }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-16 -left-12 w-40 h-40 sm:w-56 sm:h-56 rounded-full blur-2xl opacity-25"
+          style={{ backgroundColor: parsed.primaryColor }}
+        />
+
+        {/* Kicker badge */}
+        <div className="relative z-10 max-w-full">
+          <span
+            className={`inline-block max-w-full truncate px-2.5 sm:px-3 py-1 rounded-full bg-white/12 text-[#93C5FD] font-bold tracking-wider uppercase ${
+              isHero ? 'text-[10px] sm:text-xs' : 'text-[10px]'
+            }`}
+          >
+            {parsed.kicker}
+          </span>
+        </div>
+
+        {/* Responsive Title & Divider */}
+        <div className="relative z-10 my-3 sm:my-4 max-w-full">
+          <div
+            data-testid={isHero ? 'blog-cover-title' : undefined}
+            className={`font-display font-bold text-white leading-snug break-words ${
+              isHero
+                ? 'text-sm sm:text-xl md:text-2xl'
+                : 'text-xs sm:text-base line-clamp-2'
+            }`}
+          >
+            {parsed.title || alt}
+          </div>
+          <div className="w-14 sm:w-24 h-1 rounded-full bg-[#60A5FA] mt-2.5 sm:mt-3" />
+        </div>
+
+        {/* Footer editorial line — never overflows horizontally */}
+        <div
+          data-testid={isHero ? 'blog-cover-subtitle' : undefined}
+          className={`relative z-10 font-mono text-[#CBD5E1] break-words leading-snug ${
+            isHero ? 'text-[11px] sm:text-xs md:text-sm' : 'text-[10px] sm:text-[11px]'
+          }`}
+        >
+          {parsed.subtitle}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid={isHero ? 'blog-cover-banner' : 'blog-card-cover-banner'}
+      className={`w-full bg-[#0F172A] relative overflow-hidden ${
+        isHero ? 'aspect-[16/9] max-h-80' : 'aspect-[16/9]'
+      }`}
+    >
+      <img
+        src={coverImageUrl}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        className={`w-full h-full object-cover ${
+          isHero ? '' : 'transition-transform duration-300 hover:scale-105'
+        }`}
+      />
+    </div>
+  );
+};
 
 interface BlogViewProps {
   uiLang: 'fa' | 'en';
@@ -187,64 +296,69 @@ export const BlogView: React.FC<BlogViewProps> = ({
       : selectedArticle.contentHtmlEn || selectedArticle.contentHtmlFa;
 
     return (
-      <article className="max-w-[900px] mx-auto px-4 sm:px-6 pt-8 pb-20 relative z-10">
-        {/* Top Back Navigation Bar */}
-        <div className="flex items-center justify-between gap-3 mb-6">
+      <article className="max-w-[900px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 pb-16 sm:pb-20 relative z-10">
+        {/* Top Back & Share Navigation Bar — strictly single-line buttons on mobile */}
+        <div className="flex items-center justify-between gap-2 sm:gap-3 mb-4 sm:mb-6">
           <button
             type="button"
+            data-testid="blog-back-btn"
             onClick={() => onSelectArticleSlug(null)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-white hover:border-[#1A73E8] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[38px] rounded-full bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs sm:text-sm font-bold text-[#1F1F1F] dark:text-white hover:border-[#1A73E8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {isFa ? (
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             ) : (
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             )}
-            <span>
-              {isFa ? 'بازگشت به فهرست مقالات وبلاگ' : 'Back to Blog Articles'}
-            </span>
+            <span>{isFa ? 'بازگشت به وبلاگ' : 'Back to Blog'}</span>
           </button>
 
           <button
             type="button"
+            data-testid="blog-share-btn"
             onClick={handleCopyArticleUrl}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-semibold text-[#5F6368] dark:text-gray-300 hover:text-[#1A73E8] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 min-h-[38px] rounded-full bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs sm:text-sm font-semibold text-[#5F6368] dark:text-gray-300 hover:text-[#1A73E8] whitespace-nowrap shrink-0 cursor-pointer"
           >
             {copiedLink ? (
               <>
-                <Check className="w-3.5 h-3.5 text-[#1E8E3E]" />
-                <span>{isFa ? 'لینک مقاله کپی شد' : 'Link Copied'}</span>
+                <Check className="w-3.5 h-3.5 text-[#1E8E3E] shrink-0" />
+                <span>{isFa ? 'کپی شد' : 'Copied'}</span>
               </>
             ) : (
               <>
-                <Share2 className="w-3.5 h-3.5" />
-                <span>{isFa ? 'اشتراک‌گذاری مقاله' : 'Share Article'}</span>
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{isFa ? 'اشتراک‌گذاری' : 'Share'}</span>
               </>
             )}
           </button>
         </div>
 
         {/* Main Article Card */}
-        <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow overflow-hidden">
-          {/* Cover Thumbnail Banner */}
-          <div className="w-full h-56 sm:h-80 bg-[#0F172A] relative overflow-hidden">
-            <img
-              src={selectedArticle.coverImageUrl}
-              alt={title}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-          </div>
+        <div className="bg-white dark:bg-gray-900 rounded-2xl sm:rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow overflow-hidden">
+          {/* Responsive Cover Thumbnail Banner */}
+          <BlogCoverBanner
+            coverImageUrl={selectedArticle.coverImageUrl}
+            alt={title}
+            variant="hero"
+          />
 
-          <div className="p-6 sm:p-10">
+          <div className="p-4 sm:p-8 md:p-10">
             {/* Unboxed Metadata Line (Zero-Pill Discipline) */}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[#5F6368] dark:text-gray-400 mb-3">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] sm:text-xs text-[#5F6368] dark:text-gray-400 mb-2.5 sm:mb-3">
               <span className="font-semibold text-[#1A73E8] dark:text-blue-400">
                 {category}
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                {isFa ? `نویسنده: ${selectedArticle.authorName}` : `By ${selectedArticle.authorName}`}
+                {isFa ? (
+                  <>
+                    نویسنده: <bdi dir="auto">{selectedArticle.authorName}</bdi>
+                  </>
+                ) : (
+                  <>
+                    By <bdi dir="auto">{selectedArticle.authorName}</bdi>
+                  </>
+                )}
               </span>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums">{selectedArticle.publishedAt}</span>
@@ -256,22 +370,27 @@ export const BlogView: React.FC<BlogViewProps> = ({
               </span>
             </div>
 
-            {/* Primary H1 Title */}
+            {/* Primary H1 Title — crisp mobile typography rhythm */}
             <h1
-              className="font-display text-2xl sm:text-3xl font-bold text-[#1F1F1F] dark:text-white leading-snug mb-4"
+              className="font-display text-lg sm:text-2xl md:text-3xl font-bold text-[#1F1F1F] dark:text-white leading-snug mb-3 sm:mb-4 break-words"
               style={{ textWrap: 'balance' }}
             >
               {title}
             </h1>
 
-            {/* Meta Description Lead */}
-            <p className="text-sm sm:text-base text-[#5F6368] dark:text-gray-300 leading-relaxed pb-6 border-b border-[#F1F3F4] dark:border-gray-800">
-              {selectedArticle.metaDescription}
+            {/* Meta Description Lead — matches active UI language */}
+            <p
+              dir="auto"
+              className="text-xs sm:text-base text-[#5F6368] dark:text-gray-300 leading-relaxed pb-4 sm:pb-6 border-b border-[#F1F3F4] dark:border-gray-800"
+            >
+              {isFa
+                ? selectedArticle.metaDescription
+                : selectedArticle.excerptEn || selectedArticle.metaDescription}
             </p>
 
             {/* Rich Article Body Content (H2, Paragraphs, Lists, Images, Video, Audio, Links) */}
             <div
-              className="blog-article-content mt-6 text-sm sm:text-base text-[#1F1F1F] dark:text-gray-100 leading-relaxed"
+              className="blog-article-content mt-4 sm:mt-6 text-[13px] sm:text-base text-[#1F1F1F] dark:text-gray-100 leading-relaxed break-words"
               dangerouslySetInnerHTML={{ __html: htmlContent }}
             />
 
@@ -302,8 +421,8 @@ export const BlogView: React.FC<BlogViewProps> = ({
               <MessageSquare className="w-5 h-5 text-[#1A73E8] dark:text-blue-400" />
               <span>
                 {isFa
-                  ? `دیدگاه‌ها و نظرات کاربران (${selectedArticle.comments.length.toLocaleString('fa-IR')})`
-                  : `Reader Comments (${selectedArticle.comments.length})`}
+                  ? `دیدگاه‌ها (${selectedArticle.comments.length.toLocaleString('fa-IR')})`
+                  : `Comments (${selectedArticle.comments.length})`}
               </span>
             </h2>
           </div>
@@ -367,28 +486,26 @@ export const BlogView: React.FC<BlogViewProps> = ({
                 </div>
               </form>
             ) : (
-              <div className="p-5 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 flex flex-wrap items-center justify-between gap-4">
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-xs sm:text-sm font-bold text-[#1F1F1F] dark:text-white">
                     {isFa
-                      ? 'برای ثبت نظر در این مقاله وارد حساب کاربری خود شوید'
-                      : 'Sign in to join the discussion'}
+                      ? 'برای ثبت دیدگاه وارد شوید'
+                      : 'Sign in to comment'}
                   </div>
                   <p className="text-xs text-[#5F6368] dark:text-gray-400 mt-0.5">
                     {isFa
-                      ? 'کاربران عضو می‌توانند دیدگاه‌ها و سوالات تخصصی خود را در انتهای هر مقاله منتشر کنند.'
-                      : 'Authenticated members can post comments and questions on any article.'}
+                      ? 'کاربران عضو می‌توانند نظر و سوال خود را ثبت کنند.'
+                      : 'Members can post questions and feedback.'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={onRequireLogin}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-bold cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-bold cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>
-                    {isFa ? 'ورود / ثبت‌نام برای ثبت نظر' : 'Sign In to Comment'}
-                  </span>
+                  <LogIn className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isFa ? 'ورود / ثبت‌نام' : 'Sign In'}</span>
                 </button>
               </div>
             )}
@@ -399,8 +516,8 @@ export const BlogView: React.FC<BlogViewProps> = ({
             {selectedArticle.comments.length === 0 ? (
               <div className="py-8 text-center text-xs text-[#5F6368] dark:text-gray-400">
                 {isFa
-                  ? 'هنوز دیدگاهی برای این مقاله ثبت نشده است. اولین نفری باشید که نظر می‌دهید!'
-                  : 'No comments yet. Be the first to share your thoughts!'}
+                  ? 'هنوز دیدگاهی ثبت نشده است.'
+                  : 'No comments yet.'}
               </div>
             ) : (
               selectedArticle.comments.map((cmt) => (
@@ -439,30 +556,24 @@ export const BlogView: React.FC<BlogViewProps> = ({
   // BLOG INDEX PAGE (/blog)
   // =====================================================================
   return (
-    <div className="max-w-[1160px] mx-auto px-4 sm:px-6 pt-8 pb-20 relative z-10">
+    <div className="max-w-[1160px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 pb-16 sm:pb-20 relative z-10">
       {/* Blog Header & Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3.5 sm:gap-4 mb-6 sm:mb-8">
         <div>
-          <div className="inline-flex items-center gap-2 text-xs font-bold text-[#1A73E8] dark:text-blue-400 mb-2">
-            <BookOpen className="w-4 h-4" />
-            <span>
-              {isFa
-                ? 'مجله تخصصی و پایگاه دانش مهندسی پرامپت'
-                : 'Prompt Engineering Knowledge Base & Editorial'}
-            </span>
+          <div className="inline-flex items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-bold text-[#1A73E8] dark:text-blue-400 mb-1.5 sm:mb-2">
+            <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span>{isFa ? 'پایگاه دانش' : 'Knowledge Base'}</span>
           </div>
           <h1
-            className="font-display text-2xl sm:text-3xl font-bold text-[#1F1F1F] dark:text-white tracking-tight"
+            className="font-display text-xl sm:text-3xl font-bold text-[#1F1F1F] dark:text-white tracking-tight"
             style={{ textWrap: 'balance' }}
           >
-            {isFa
-              ? 'وبلاگ و مقالات آموزشی Promptron'
-              : 'Promptron Blog & Technical Guides'}
+            {isFa ? 'وبلاگ Promptron' : 'Promptron Blog'}
           </h1>
-          <p className="mt-1.5 text-sm text-[#5F6368] dark:text-gray-300 max-w-2xl">
+          <p className="mt-1.5 text-xs sm:text-sm text-[#5F6368] dark:text-gray-300 max-w-2xl leading-relaxed">
             {isFa
-              ? 'جدیدترین تکنیک‌های پرامپت‌نویسی برای ChatGPT، Claude، Gemini و DeepSeek به همراه راهکارهای بهینه‌سازی مصرف توکن.'
-              : 'Practical techniques for ChatGPT, Claude, Gemini, and DeepSeek alongside token optimization architectures.'}
+              ? 'راهنماهای مهندسی پرامپت و بهینه‌سازی مصرف توکن برای مدل‌های AI.'
+              : 'Prompt engineering guides and token optimization tips for leading AI models.'}
           </p>
         </div>
 
@@ -474,9 +585,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={
-              isFa
-                ? 'جستجو در عنوان یا کلمات کلیدی مقالات...'
-                : 'Search articles or SEO keywords...'
+              isFa ? 'جستجو در مقالات...' : 'Search articles...'
             }
             aria-label={isFa ? 'جستجو در مقالات وبلاگ' : 'Search blog articles'}
             className="w-full ps-10 pe-4 py-2.5 rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs sm:text-sm text-[#1F1F1F] dark:text-white focus:outline-none focus:border-[#1A73E8]"
@@ -510,21 +619,20 @@ export const BlogView: React.FC<BlogViewProps> = ({
                 className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow overflow-hidden flex flex-col justify-between transition-all hover:border-[#1A73E8]"
               >
                 <div>
-                  {/* Article Thumbnail */}
+                  {/* Responsive Article Thumbnail */}
                   <button
                     type="button"
                     onClick={() => onSelectArticleSlug(art.slug)}
-                    className="w-full h-48 bg-[#0F172A] block overflow-hidden cursor-pointer text-start"
+                    className="w-full block overflow-hidden cursor-pointer text-start"
                   >
-                    <img
-                      src={art.coverImageUrl}
+                    <BlogCoverBanner
+                      coverImageUrl={art.coverImageUrl}
                       alt={title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover transition-transform duration-300 hover:scale-105"
+                      variant="card"
                     />
                   </button>
 
-                  <div className="p-5 sm:p-6">
+                  <div className="p-4 sm:p-6">
                     {/* Unboxed Metadata Line (Zero-Pill Discipline) */}
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#5F6368] dark:text-gray-400 mb-2">
                       <span className="font-semibold text-[#1A73E8] dark:text-blue-400">
@@ -541,7 +649,7 @@ export const BlogView: React.FC<BlogViewProps> = ({
                     </div>
 
                     {/* Article Title */}
-                    <h2 className="font-display text-base sm:text-lg font-bold text-[#1F1F1F] dark:text-white leading-snug mb-2.5">
+                    <h2 className="font-display text-sm sm:text-lg font-bold text-[#1F1F1F] dark:text-white leading-snug mb-2">
                       <button
                         type="button"
                         onClick={() => onSelectArticleSlug(art.slug)}
@@ -569,13 +677,13 @@ export const BlogView: React.FC<BlogViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onSelectArticleSlug(art.slug)}
-                    className="inline-flex items-center gap-1 font-bold text-[#1A73E8] dark:text-blue-400 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 font-bold text-[#1A73E8] dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
                   >
-                    <span>{isFa ? 'مطالعه مقاله کامل' : 'Read Article'}</span>
+                    <span>{isFa ? 'مطالعه' : 'Read'}</span>
                     {isFa ? (
-                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                     ) : (
-                      <ArrowRight className="w-3.5 h-3.5" />
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                     )}
                   </button>
                 </div>

@@ -13,11 +13,14 @@ import {
   PackagePlan,
   BlogArticle,
   AdminNotificationItem,
+  AdminAuditLogEntry,
+  PromptProjectThreadRecord,
   createProductionSaasDatabase,
   authenticateSaasAccount,
   registerCustomerAccount,
   provisionOrFetchGoogleUser,
   submitReceiptOrder,
+  validateReceiptImageDataUrl,
   approveOrderByAdmin,
   rejectOrderByAdmin,
   setUserBanStatusByAdmin,
@@ -30,10 +33,22 @@ import {
 import {
   PromptModeId,
   GeneratedPromptItem,
+  PromptThreadStep,
   canAffordMode,
   deductModeTokens,
   MODE_TOKEN_COSTS,
 } from '../utils/promptEngine';
+import {
+  StoredServerAiConfig,
+  PublicSanitizedAiConfig,
+  EffectiveAiConfig,
+  DEFAULT_GAPGPT_BASE_URL,
+  DEFAULT_TIER_MODELS,
+  validateGapGptBaseUrl,
+  normalizeGapGptBaseUrl,
+  resolveEffectiveAiConfig,
+  toPublicSanitizedAiConfig,
+} from './aiProvider';
 
 export interface GuestQuotaRecord {
   key: string;
@@ -50,10 +65,11 @@ export interface PersistentServerStore {
   totalPromptsGenerated: number;
   totalTokensConsumed: number;
   appliedMigrations: string[];
+  aiConfig?: StoredServerAiConfig;
   updatedAt: string;
 }
 
-export const CURRENT_DB_SCHEMA_VERSION = 3;
+export const CURRENT_DB_SCHEMA_VERSION = 4;
 
 /**
  * Idempotent, strictly non-destructive SQL migrations for PostgreSQL production deployments.
@@ -113,6 +129,22 @@ export const SAFE_PRODUCTION_MIGRATIONS: ReadonlyArray<{
       ALTER TABLE users ADD COLUMN IF NOT EXISTS national_id VARCHAR(16) DEFAULT '';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_url TEXT DEFAULT '';
       ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS user_national_id VARCHAR(16) DEFAULT '';
+    `,
+  },
+  {
+    id: '003_add_ai_engine_config_table',
+    description:
+      'Create server-only ai_engine_config table for GapGPT gateway URL, encrypted/server key, and tier models',
+    sql: `
+      CREATE TABLE IF NOT EXISTS ai_engine_config (
+        id VARCHAR(64) PRIMARY KEY,
+        base_url VARCHAR(512) NOT NULL DEFAULT 'https://api.gapgpt.ir/v1',
+        api_key TEXT NOT NULL DEFAULT '',
+        tier1_model VARCHAR(128) NOT NULL DEFAULT 'gpt-4o-mini',
+        tier2_model VARCHAR(128) NOT NULL DEFAULT 'claude-sonnet-4-6',
+        tier3_model VARCHAR(128) NOT NULL DEFAULT 'claude-opus-4-7',
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+      );
     `,
   },
 ];
@@ -211,8 +243,13 @@ export function mergeNonDestructiveDatabaseState(
       existingDb.promptsByUser && typeof existingDb.promptsByUser === 'object'
         ? existingDb.promptsByUser
         : {},
+    threadsByUser:
+      existingDb.threadsByUser && typeof existingDb.threadsByUser === 'object'
+        ? existingDb.threadsByUser
+        : {},
     articles: preservedArticles,
     settings: preservedSettings,
+    auditLogs: Array.isArray(existingDb.auditLogs) ? existingDb.auditLogs : [],
   };
 }
 
@@ -271,6 +308,26 @@ export class PersistentDatabaseService {
         appliedMigrations: Array.from(
           new Set([...(parsed.appliedMigrations || []), ...migrationIds])
         ),
+        aiConfig:
+          parsed.aiConfig && typeof parsed.aiConfig === 'object'
+            ? {
+                baseUrl: normalizeGapGptBaseUrl(
+                  String(parsed.aiConfig.baseUrl || DEFAULT_GAPGPT_BASE_URL)
+                ),
+                apiKey: String(parsed.aiConfig.apiKey || ''),
+                tier1Model: String(
+                  parsed.aiConfig.tier1Model || DEFAULT_TIER_MODELS[1]
+                ),
+                tier2Model: String(
+                  parsed.aiConfig.tier2Model || DEFAULT_TIER_MODELS[2]
+                ),
+                tier3Model: String(
+                  parsed.aiConfig.tier3Model || DEFAULT_TIER_MODELS[3]
+                ),
+                updatedAt:
+                  parsed.aiConfig.updatedAt || new Date().toISOString(),
+              }
+            : undefined,
         updatedAt: parsed.updatedAt || new Date().toISOString(),
       };
     } catch {
@@ -378,6 +435,29 @@ export class PersistentDatabaseService {
 
   public getState(): SaasDatabaseState {
     return this.store.db;
+  }
+
+  public getAuditLogs(): AdminAuditLogEntry[] {
+    return Array.isArray(this.store.db.auditLogs)
+      ? this.store.db.auditLogs
+      : [];
+  }
+
+  private appendAuditLog(
+    entry: Omit<AdminAuditLogEntry, 'id' | 'createdAt' | 'createdAtIso'>
+  ): AdminAuditLogEntry {
+    const nowDate = new Date();
+    const record: AdminAuditLogEntry = {
+      ...entry,
+      id: `aud-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
+      createdAt: nowDate.toLocaleDateString('fa-IR'),
+      createdAtIso: nowDate.toISOString(),
+    };
+    this.store.db = {
+      ...this.store.db,
+      auditLogs: [record, ...(this.store.db.auditLogs || [])].slice(0, 500),
+    };
+    return record;
   }
 
   public getSystemMetrics() {
@@ -660,10 +740,50 @@ export class PersistentDatabaseService {
   // ===========================================================================
   public loginWithCredentials(identifier: string, password: string) {
     const res = authenticateSaasAccount(this.store.db, identifier, password);
+    if (res.success && res.user && res.user.id !== 'admin-master') {
+      const nowIso = new Date().toISOString();
+      const updatedUser: SaasUser = {
+        ...res.user,
+        lastLoginAt: nowIso,
+      };
+      this.store.db.users = this.store.db.users.map((u) =>
+        u.id === updatedUser.id ? updatedUser : u
+      );
+      this.saveToDisk();
+      return {
+        ...res,
+        user: updatedUser,
+        state: this.store.db,
+      };
+    }
     return {
       ...res,
       state: this.store.db,
     };
+  }
+
+  public getUserById(userId: string): SaasUser | null {
+    const cleanId = (userId || '').trim();
+    if (!cleanId) return null;
+    if (cleanId === 'admin-master') {
+      return {
+        id: 'admin-master',
+        role: 'admin',
+        fullName: this.store.db.settings.adminDisplayName,
+        username: this.store.db.settings.adminUsername,
+        email: this.store.db.settings.adminNotificationEmail,
+        mobile: '09120000000',
+        password: this.store.db.settings.adminPassword,
+        tokens: 9999,
+        activePackageTitleFa: 'دسترسی مدیریت کل پلتفرم',
+        activePackageTitleEn: 'Master Admin Access',
+        remainingDays: 365,
+        totalValidityDays: 365,
+        status: 'active',
+        createdAt: '۱۴۰۵/۰۱/۰۱',
+      };
+    }
+    return this.store.db.users.find((u) => u.id === cleanId) || null;
   }
 
   public registerCustomer(input: {
@@ -689,8 +809,10 @@ export class PersistentDatabaseService {
   public loginOrProvisionGoogleUser(input: {
     uid: string;
     email: string;
-    fullName: string;
+    fullName?: string;
+    displayName?: string;
     photoUrl?: string;
+    photoURL?: string;
   }) {
     const res = provisionOrFetchGoogleUser(this.store.db, input);
     if (res.success && res.updatedDb) {
@@ -706,36 +828,171 @@ export class PersistentDatabaseService {
   // ===========================================================================
   // REAL-TIME ADMIN & USER CRUD MUTATIONS
   // ===========================================================================
-  public updateUserByAdmin(userId: string, updatedFields: Partial<SaasUser>) {
-    const target = this.store.db.users.find((u) => u.id === userId);
+  public updateUserByAdmin(
+    userId: string,
+    updatedFields: Partial<SaasUser> & {
+      tokenDelta?: number;
+      addTokens?: number;
+      daysDelta?: number;
+    },
+    actorName: string = 'Admin'
+  ) {
+    const normalizedEmail = (updatedFields.email || '').trim().toLowerCase();
+    const target =
+      this.store.db.users.find((u) => u.id === userId) ||
+      (normalizedEmail
+        ? this.store.db.users.find(
+            (u) => u.email.trim().toLowerCase() === normalizedEmail
+          )
+        : undefined);
+
     if (!target) {
-      return { success: false, error: 'User not found', state: this.store.db };
+      return {
+        success: false,
+        statusCode: 404,
+        error: 'User not found',
+        errorFa: 'کاربر مورد نظر در پایگاه داده یافت نشد.',
+        errorEn: 'User not found in database.',
+        state: this.store.db,
+      };
     }
+
+    const baseTokens = Math.max(0, Math.round(Number(target.tokens) || 0));
+    const hasDeltaTokens =
+      updatedFields.tokenDelta !== undefined ||
+      updatedFields.addTokens !== undefined;
+    const deltaTokens = Math.round(
+      Number(updatedFields.tokenDelta ?? updatedFields.addTokens ?? 0) || 0
+    );
+    const resolvedTokens = hasDeltaTokens
+      ? Math.max(0, baseTokens + deltaTokens)
+      : updatedFields.tokens !== undefined &&
+        !Number.isNaN(Number(updatedFields.tokens))
+      ? Math.max(0, Math.round(Number(updatedFields.tokens)))
+      : baseTokens;
+
+    const baseDays = Math.max(0, Math.round(Number(target.remainingDays) || 0));
+    const hasDeltaDays = updatedFields.daysDelta !== undefined;
+    const deltaDays = Math.round(Number(updatedFields.daysDelta ?? 0) || 0);
+    const resolvedDays = hasDeltaDays
+      ? Math.max(0, baseDays + deltaDays)
+      : updatedFields.remainingDays !== undefined &&
+        !Number.isNaN(Number(updatedFields.remainingDays))
+      ? Math.max(0, Math.round(Number(updatedFields.remainingDays)))
+      : baseDays;
+
+    const {
+      tokenDelta: _td,
+      addTokens: _at,
+      daysDelta: _dd,
+      ...cleanUserFields
+    } = updatedFields;
+
+    const resolvedRole =
+      cleanUserFields.role === 'admin' || cleanUserFields.role === 'customer'
+        ? cleanUserFields.role
+        : target.role;
+    const resolvedStatus =
+      cleanUserFields.status === 'banned' || cleanUserFields.status === 'active'
+        ? cleanUserFields.status
+        : target.status;
+
     const merged: SaasUser = {
       ...target,
-      ...updatedFields,
+      ...cleanUserFields,
       id: target.id,
-      tokens: Math.max(0, Number(updatedFields.tokens ?? target.tokens)),
-      remainingDays: Math.max(
-        0,
-        Number(updatedFields.remainingDays ?? target.remainingDays)
+      role: resolvedRole,
+      status: resolvedStatus,
+      tokens: resolvedTokens,
+      remainingDays: resolvedDays,
+      totalValidityDays: Math.max(
+        Number(cleanUserFields.totalValidityDays ?? target.totalValidityDays) ||
+          0,
+        resolvedDays
       ),
+      activePackageTitleFa:
+        typeof cleanUserFields.activePackageTitleFa === 'string' &&
+        cleanUserFields.activePackageTitleFa.trim()
+          ? cleanUserFields.activePackageTitleFa.trim()
+          : target.activePackageTitleFa,
+      activePackageTitleEn:
+        typeof cleanUserFields.activePackageTitleEn === 'string' &&
+        cleanUserFields.activePackageTitleEn.trim()
+          ? cleanUserFields.activePackageTitleEn.trim()
+          : target.activePackageTitleEn,
     };
+
     this.store.db = {
       ...this.store.db,
-      users: this.store.db.users.map((u) => (u.id === userId ? merged : u)),
+      users: this.store.db.users.map((u) => (u.id === target.id ? merged : u)),
     };
+
+    const tokenDiff = resolvedTokens - baseTokens;
+    const daysDiff = resolvedDays - baseDays;
+    const auditEntry = this.appendAuditLog({
+      action: tokenDiff !== 0 ? 'tokens_adjusted' : 'user_updated',
+      actorName,
+      targetType: 'user',
+      targetId: target.id,
+      summaryFa:
+        tokenDiff !== 0
+          ? `ویرایش توکن کاربر «${merged.fullName}» (${baseTokens} ← ${resolvedTokens} | تغییر: ${tokenDiff >= 0 ? `+${tokenDiff}` : tokenDiff}) و اعتبار ${resolvedDays} روز`
+          : `ویرایش مشخصات کاربر «${merged.fullName}» (توکن: ${resolvedTokens}، اعتبار: ${resolvedDays} روز، وضعیت: ${merged.status})`,
+      summaryEn:
+        tokenDiff !== 0
+          ? `Updated tokens for ${merged.fullName} (${baseTokens} -> ${resolvedTokens}, delta ${tokenDiff >= 0 ? `+${tokenDiff}` : tokenDiff}) & ${resolvedDays} days`
+          : `Updated profile for ${merged.fullName} (tokens: ${resolvedTokens}, days: ${resolvedDays}, status: ${merged.status})`,
+      metadata: {
+        previousTokens: baseTokens,
+        newTokens: resolvedTokens,
+        tokenDiff,
+        previousDays: baseDays,
+        newDays: resolvedDays,
+        daysDiff,
+        role: merged.role,
+        status: merged.status,
+      },
+    });
+
     this.saveToDisk();
-    return { success: true, user: merged, state: this.store.db };
+    return {
+      success: true,
+      user: merged,
+      auditEntry,
+      state: this.store.db,
+    };
   }
 
-  public setBanStatusByAdmin(userId: string, status: 'active' | 'banned') {
+  public setBanStatusByAdmin(
+    userId: string,
+    status: 'active' | 'banned',
+    actorName: string = 'Admin'
+  ) {
+    const target = this.store.db.users.find((u) => u.id === userId);
     this.store.db = setUserBanStatusByAdmin(this.store.db, userId, status);
+    if (target) {
+      this.appendAuditLog({
+        action: 'user_ban_toggled',
+        actorName,
+        targetType: 'user',
+        targetId: userId,
+        summaryFa:
+          status === 'banned'
+            ? `مسدودسازی حساب کاربر «${target.fullName}» (@${target.username})`
+            : `فعال‌سازی مجدد حساب کاربر «${target.fullName}» (@${target.username})`,
+        summaryEn:
+          status === 'banned'
+            ? `Suspended user account ${target.fullName} (@${target.username})`
+            : `Reactivated user account ${target.fullName} (@${target.username})`,
+        metadata: { status },
+      });
+    }
     this.saveToDisk();
     return { success: true, state: this.store.db };
   }
 
-  public deleteUserByAdmin(userId: string) {
+  public deleteUserByAdmin(userId: string, actorName: string = 'Admin') {
+    const target = this.store.db.users.find((u) => u.id === userId);
     const nextPrompts = { ...this.store.db.promptsByUser };
     delete nextPrompts[userId];
     this.store.db = {
@@ -743,6 +1000,16 @@ export class PersistentDatabaseService {
       users: this.store.db.users.filter((u) => u.id !== userId),
       promptsByUser: nextPrompts,
     };
+    if (target) {
+      this.appendAuditLog({
+        action: 'user_deleted',
+        actorName,
+        targetType: 'user',
+        targetId: userId,
+        summaryFa: `حذف حساب کاربر «${target.fullName}» (@${target.username})`,
+        summaryEn: `Deleted user account ${target.fullName} (@${target.username})`,
+      });
+    }
     this.saveToDisk();
     return { success: true, state: this.store.db };
   }
@@ -975,15 +1242,36 @@ export class PersistentDatabaseService {
     trackingCode: string;
     paymentDateTime: string;
     receiptImageDataUrl: string;
+    paidAmountToman?: number;
     notes?: string;
-  }) {
+  }): {
+    success: boolean;
+    statusCode?: number;
+    updatedDb?: SaasDatabaseState;
+    order?: PaymentOrder;
+    errorFa?: string;
+    errorEn?: string;
+    state: SaasDatabaseState;
+  } {
     const user = this.store.db.users.find((u) => u.id === input.userId);
     const pkg = this.store.db.packages.find((p) => p.id === input.packageId);
     if (!user || !pkg) {
       return {
         success: false,
+        statusCode: 404,
         errorFa: 'کاربر یا بسته انتخابی یافت نشد.',
         errorEn: 'User or package not found.',
+        state: this.store.db,
+      };
+    }
+
+    const imageCheck = validateReceiptImageDataUrl(input.receiptImageDataUrl);
+    if (!imageCheck.valid) {
+      return {
+        success: false,
+        statusCode: 400,
+        errorFa: imageCheck.errorFa,
+        errorEn: imageCheck.errorEn,
         state: this.store.db,
       };
     }
@@ -996,6 +1284,7 @@ export class PersistentDatabaseService {
       trackingCode: input.trackingCode,
       paymentDateTime: input.paymentDateTime,
       receiptImageDataUrl: input.receiptImageDataUrl,
+      paidAmountToman: input.paidAmountToman,
       notes: input.notes,
     });
     if (res.success && res.updatedDb) {
@@ -1008,20 +1297,116 @@ export class PersistentDatabaseService {
     };
   }
 
-  public approveOrder(orderId: string) {
-    this.store.db = approveOrderByAdmin(this.store.db, orderId);
+  public approveOrder(orderId: string, reviewedBy: string = 'Admin') {
+    const existingOrder = this.store.db.orders.find((o) => o.id === orderId);
+    if (!existingOrder) {
+      return {
+        success: false,
+        statusCode: 404,
+        error: 'Order not found',
+        errorFa: 'فیش واریزی مورد نظر یافت نشد.',
+        errorEn: 'Payment order not found.',
+        state: this.store.db,
+      };
+    }
+
+    const normalizedEmail = (existingOrder.userEmail || '')
+      .trim()
+      .toLowerCase();
+    const targetUserBefore =
+      this.store.db.users.find((u) => u.id === existingOrder.userId) ||
+      (normalizedEmail
+        ? this.store.db.users.find(
+            (u) => u.email.trim().toLowerCase() === normalizedEmail
+          )
+        : undefined);
+
+    if (!targetUserBefore) {
+      return {
+        success: false,
+        statusCode: 404,
+        error: 'Customer account for this order was not found',
+        errorFa: 'حساب کاربری مرتبط با این فیش یافت نشد.',
+        errorEn: 'Customer account associated with this order was not found.',
+        state: this.store.db,
+      };
+    }
+
+    if (existingOrder.status === 'approved') {
+      return {
+        success: true,
+        alreadyApproved: true,
+        order: existingOrder,
+        user: targetUserBefore,
+        state: this.store.db,
+      };
+    }
+
+    if (existingOrder.status === 'rejected') {
+      return {
+        success: false,
+        statusCode: 409,
+        error: 'Order was already rejected',
+        errorFa: 'این فیش قبلاً رد شده است و امکان تایید آن وجود ندارد.',
+        errorEn: 'This payment receipt was already rejected and cannot be approved.',
+        state: this.store.db,
+      };
+    }
+
+    this.store.db = approveOrderByAdmin(this.store.db, orderId, reviewedBy);
     this.saveToDisk();
+
+    const approvedOrder =
+      this.store.db.orders.find((o) => o.id === orderId) || existingOrder;
+    const updatedUser =
+      this.store.db.users.find((u) => u.id === targetUserBefore.id) ||
+      targetUserBefore;
+
     return {
       success: true,
+      alreadyApproved: false,
+      order: approvedOrder,
+      user: updatedUser,
       state: this.store.db,
     };
   }
 
-  public rejectOrder(orderId: string, reason: string) {
-    this.store.db = rejectOrderByAdmin(this.store.db, orderId, reason);
+  public rejectOrder(
+    orderId: string,
+    reason: string,
+    reviewedBy: string = 'Admin'
+  ) {
+    const existingOrder = this.store.db.orders.find((o) => o.id === orderId);
+    if (!existingOrder) {
+      return {
+        success: false,
+        statusCode: 404,
+        errorFa: 'فیش واریزی مورد نظر یافت نشد.',
+        errorEn: 'Payment order not found.',
+        state: this.store.db,
+      };
+    }
+    if (existingOrder.status !== 'pending') {
+      return {
+        success: false,
+        statusCode: 409,
+        errorFa: 'تنها فیش‌های در انتظار بررسی قابل رد کردن هستند.',
+        errorEn: 'Only pending payment orders can be rejected.',
+        state: this.store.db,
+      };
+    }
+    this.store.db = rejectOrderByAdmin(
+      this.store.db,
+      orderId,
+      reason,
+      reviewedBy
+    );
     this.saveToDisk();
+    const updatedOrder =
+      this.store.db.orders.find((o) => o.id === orderId) || existingOrder;
     return {
       success: true,
+      order: updatedOrder,
       state: this.store.db,
     };
   }
@@ -1098,6 +1483,35 @@ export class PersistentDatabaseService {
     };
   }
 
+  public saveThreadRecordForUser(
+    userId: string | null | undefined,
+    thread: PromptProjectThreadRecord
+  ) {
+    if (!userId || userId === 'guest' || userId === 'admin-master' || !thread?.id) {
+      return { state: this.store.db };
+    }
+    const existingMap = this.store.db.threadsByUser || {};
+    const existingThreads = existingMap[userId] || [];
+    const normalizedSteps = Array.isArray(thread.steps)
+      ? thread.steps.slice(-24)
+      : [];
+    const nextRecord: PromptProjectThreadRecord = {
+      ...thread,
+      updatedAt: thread.updatedAt || new Date().toISOString(),
+      steps: normalizedSteps,
+    };
+    const withoutDup = existingThreads.filter((t) => t.id !== nextRecord.id);
+    this.store.db = {
+      ...this.store.db,
+      threadsByUser: {
+        ...existingMap,
+        [userId]: [nextRecord, ...withoutDup].slice(0, 40),
+      },
+    };
+    this.saveToDisk();
+    return { thread: nextRecord, state: this.store.db };
+  }
+
   public saveGeneratedPromptForUser(
     userId: string | null | undefined,
     item: GeneratedPromptItem
@@ -1107,12 +1521,62 @@ export class PersistentDatabaseService {
     }
     const existing = this.store.db.promptsByUser[userId] || [];
     const withoutDup = existing.filter((p) => p.id !== item.id);
+
+    let nextThreadsByUser = this.store.db.threadsByUser || {};
+    if (item.projectId) {
+      const userThreads = nextThreadsByUser[userId] || [];
+      const existingThread = userThreads.find((t) => t.id === item.projectId);
+      const stepRecord: PromptThreadStep = {
+        id: item.id,
+        stepNumber: item.stepNumber || (existingThread?.steps.length || 0) + 1,
+        title: item.title || item.userInput.slice(0, 48),
+        userInput: item.userInput,
+        concisePrompt: item.concisePrompt,
+        previousPrompt: item.previousPrompt,
+        previousOutput: item.previousOutput,
+        refinementNotes: item.refinementNotes,
+        nextObjective: item.nextObjective,
+        outputLanguage: item.outputLanguage,
+        createdAt: item.createdAt,
+      };
+      const baseSteps =
+        existingThread?.steps && existingThread.steps.length > 0
+          ? existingThread.steps
+          : Array.isArray(item.threadHistory)
+          ? item.threadHistory
+          : [];
+      const mergedSteps = [
+        ...baseSteps.filter((s) => s.id !== stepRecord.id),
+        stepRecord,
+      ].slice(-24);
+      const updatedThread: PromptProjectThreadRecord = {
+        id: item.projectId,
+        title:
+          item.projectTitle ||
+          existingThread?.title ||
+          item.title ||
+          item.userInput.slice(0, 48),
+        category: item.category,
+        customDomain: item.customDomain || existingThread?.customDomain,
+        updatedAt: new Date().toISOString(),
+        steps: mergedSteps,
+      };
+      nextThreadsByUser = {
+        ...nextThreadsByUser,
+        [userId]: [
+          updatedThread,
+          ...userThreads.filter((t) => t.id !== item.projectId),
+        ].slice(0, 40),
+      };
+    }
+
     this.store.db = {
       ...this.store.db,
       promptsByUser: {
         ...this.store.db.promptsByUser,
         [userId]: [item, ...withoutDup],
       },
+      threadsByUser: nextThreadsByUser,
     };
     this.saveToDisk();
     return { state: this.store.db };
@@ -1193,6 +1657,99 @@ export class PersistentDatabaseService {
     };
     this.saveToDisk();
     return { success: true, state: this.store.db };
+  }
+
+  // =========================================================================
+  // SERVER-ONLY AI ENGINE & GAPGPT CONFIGURATION (Never in /api/db/state)
+  // =========================================================================
+  public getStoredAiConfig(): StoredServerAiConfig | undefined {
+    if (!this.store.aiConfig) return undefined;
+    return {
+      ...this.store.aiConfig,
+      baseUrl: normalizeGapGptBaseUrl(this.store.aiConfig.baseUrl),
+    };
+  }
+
+  public getEffectiveAiConfig(
+    customApiKey?: string,
+    env?: Record<string, string | undefined>
+  ): EffectiveAiConfig {
+    return resolveEffectiveAiConfig({
+      dbConfig: this.store.aiConfig,
+      customApiKey,
+      env,
+    });
+  }
+
+  public getPublicSanitizedAiConfig(
+    env?: Record<string, string | undefined>
+  ): PublicSanitizedAiConfig {
+    return toPublicSanitizedAiConfig(this.store.aiConfig, env);
+  }
+
+  public updateServerAiConfig(input: {
+    baseUrl?: string;
+    apiKey?: string;
+    clearApiKey?: boolean;
+    tier1Model?: string;
+    tier2Model?: string;
+    tier3Model?: string;
+  }): {
+    success: boolean;
+    config?: PublicSanitizedAiConfig;
+    errorFa?: string;
+    errorEn?: string;
+  } {
+    const prev: StoredServerAiConfig = this.store.aiConfig || {
+      baseUrl: DEFAULT_GAPGPT_BASE_URL,
+      apiKey: '',
+      tier1Model: DEFAULT_TIER_MODELS[1],
+      tier2Model: DEFAULT_TIER_MODELS[2],
+      tier3Model: DEFAULT_TIER_MODELS[3],
+      updatedAt: new Date().toISOString(),
+    };
+
+    const urlValidation = validateGapGptBaseUrl(
+      typeof input.baseUrl === 'string' ? input.baseUrl : prev.baseUrl
+    );
+    if (!urlValidation.valid) {
+      return {
+        success: false,
+        errorFa: 'آدرس Base URL نامعتبر است. فرمت معتبر: https://api.gapgpt.ir/v1',
+        errorEn: urlValidation.error || 'Invalid GapGPT Base URL.',
+      };
+    }
+
+    const incomingKey =
+      typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+    const nextApiKey = input.clearApiKey
+      ? ''
+      : incomingKey.length > 0
+      ? incomingKey
+      : prev.apiKey;
+
+    const sanitizeModelId = (val: unknown, fallback: string): string => {
+      if (typeof val !== 'string') return fallback;
+      const trimmed = val.trim().slice(0, 128);
+      return trimmed || fallback;
+    };
+
+    const nextConfig: StoredServerAiConfig = {
+      baseUrl: urlValidation.normalizedUrl,
+      apiKey: nextApiKey,
+      tier1Model: sanitizeModelId(input.tier1Model, prev.tier1Model),
+      tier2Model: sanitizeModelId(input.tier2Model, prev.tier2Model),
+      tier3Model: sanitizeModelId(input.tier3Model, prev.tier3Model),
+      updatedAt: new Date().toISOString(),
+    };
+
+    this.store.aiConfig = nextConfig;
+    this.saveToDisk();
+
+    return {
+      success: true,
+      config: this.getPublicSanitizedAiConfig(),
+    };
   }
 }
 

@@ -15,8 +15,11 @@ import {
   Layers,
   X,
   ChevronDown,
+  ChevronUp,
   Link2,
   Globe,
+  History,
+  Wand2,
 } from 'lucide-react';
 import {
   CategoryId,
@@ -24,13 +27,17 @@ import {
   TargetAIId,
   OutputLanguageId,
   ClarifyingQuestion,
+  RequestScopeAssessment,
   InteractiveQAPair,
+  PromptSuggestionItem,
   PromptThreadStep,
   GeneratedPromptItem,
   canAffordMode,
   deductModeTokens,
+  assessRequestScope,
   buildCleanPromptPair,
   buildInteractiveConcatenatedContext,
+  buildContextAwareStarterSuggestions,
   getDefaultClarifyingQuestions,
 } from './utils/promptEngine';
 import {
@@ -47,11 +54,7 @@ import {
   AdminNotificationItem,
   loadSaasDatabase,
   saveSaasDatabase,
-  submitReceiptOrder,
-  approveOrderByAdmin,
-  rejectOrderByAdmin,
   purgeDatabaseRecords,
-  setUserBanStatusByAdmin,
   saveOrUpdateBlogArticle,
   deleteBlogArticleByAdmin,
   addBlogComment,
@@ -76,7 +79,12 @@ import { Footer } from './components/Footer';
 import type { DedicatedPageId } from './components/DedicatedContentPage';
 import { InteractiveHeroBackground } from './components/InteractiveHeroBackground';
 import { SeoHead } from './components/SeoHead';
-import { consumeGoogleRedirectResult } from './lib/firebase';
+import {
+  consumeGoogleRedirectResultWithDetails,
+  getLocalizedAuthErrorMessage,
+  signOutFirebaseSession,
+  syncUserToFirestore,
+} from './lib/firebase';
 
 // Code-split secondary route views via React.lazy() for faster initial bundle load
 const BlogView = React.lazy(() =>
@@ -132,6 +140,70 @@ function RouteLoadingSkeleton() {
 
 const INITIAL_FA_SAMPLE =
   'فرمول اکسل محاسبه سود و زیان ماهانه به همراه نمودار';
+const INITIAL_EN_SAMPLE =
+  'Monthly business profit & loss Excel table with automated chart formulas';
+
+const THEME_STORAGE_KEY = 'promptron_theme';
+const LANG_STORAGE_KEY = 'promptron_lang';
+const SESSION_TOKEN_STORAGE_KEY = 'promptron_session_token';
+const ACTIVE_THREAD_STORAGE_KEY = 'promptron_active_thread_v1';
+
+interface ActiveThreadSessionState {
+  projectId: string;
+  projectTitle: string;
+  parentPromptId?: string;
+  previousOutputDraft: string;
+  refinementNotesDraft: string;
+  steps: PromptThreadStep[];
+}
+
+function readInitialActiveThreadSession(): ActiveThreadSessionState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(ACTIVE_THREAD_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveThreadSessionState>;
+    if (!parsed || !parsed.projectId || !Array.isArray(parsed.steps)) {
+      return null;
+    }
+    return {
+      projectId: parsed.projectId,
+      projectTitle: parsed.projectTitle || 'Project Chain',
+      parentPromptId: parsed.parentPromptId,
+      previousOutputDraft: parsed.previousOutputDraft || '',
+      refinementNotesDraft: parsed.refinementNotesDraft || '',
+      steps: parsed.steps,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function readInitialUiLang(): 'fa' | 'en' {
+  if (typeof window === 'undefined') return 'fa';
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === 'en' || saved === 'fa') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'fa';
+}
+
+function readInitialDarkMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark') return true;
+    if (saved === 'light') return false;
+    return (
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+    );
+  } catch {
+    return false;
+  }
+}
 
 function getViewFromPathname(pathname: string): ActiveViewId {
   const clean = pathname.replace(/\/+$/, '').toLowerCase();
@@ -190,20 +262,47 @@ function getOrCreateClientGuestId(): string {
 }
 
 export default function App() {
-  // Default to Persian (RTL) as requested, with 1-click switch to English (LTR)
-  const [uiLang, setUiLang] = useState<'fa' | 'en'>('fa');
-  const [darkMode, setDarkMode] = useState(false);
+  // Persisted bilingual preference (FA/RTL default, 1-click switch to EN/LTR) & zero-flash theme state
+  const [uiLang, setUiLang] = useState<'fa' | 'en'>(() => readInitialUiLang());
+  const [darkMode, setDarkMode] = useState<boolean>(() => readInitialDarkMode());
   const t = COPY[uiLang];
   const isFa = uiLang === 'fa';
 
   useEffect(() => {
     document.documentElement.dir = uiLang === 'fa' ? 'rtl' : 'ltr';
     document.documentElement.lang = uiLang;
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, uiLang);
+    } catch {
+      // ignore storage errors
+    }
   }, [uiLang]);
 
   useEffect(() => {
+    const resolvedTheme = darkMode ? 'dark' : 'light';
     document.documentElement.classList.toggle('dark', darkMode);
+    document.documentElement.dataset.theme = resolvedTheme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, resolvedTheme);
+    } catch {
+      // ignore storage errors
+    }
   }, [darkMode]);
+
+  const handleToggleDarkMode = () => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      const resolvedTheme = next ? 'dark' : 'light';
+      document.documentElement.classList.toggle('dark', next);
+      document.documentElement.dataset.theme = resolvedTheme;
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, resolvedTheme);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Persistent SaaS Database State synced with Live Backend Database
   const [db, setDb] = useState<SaasDatabaseState>(() => loadSaasDatabase());
@@ -316,30 +415,120 @@ export default function App() {
   };
 
   useEffect(() => {
-    syncLiveBackendDatabase();
-    consumeGoogleRedirectResult()
-      .then(async (googleProfile) => {
-        if (!googleProfile?.email) return;
-        const res = await fetch('/api/auth/google', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(googleProfile),
+    let isMounted = true;
+
+    const restoreSessionAndHandleRedirect = async () => {
+      await syncLiveBackendDatabase();
+
+      // 1. Process any pending Firebase `signInWithRedirect` return result at top-level mount
+      try {
+        const redirectOutcome = await consumeGoogleRedirectResultWithDetails();
+        if (!isMounted) return;
+
+        if (
+          redirectOutcome.status === 'authenticated' &&
+          redirectOutcome.user?.email
+        ) {
+          const gp = redirectOutcome.user;
+          const res = await fetch('/api/auth/google', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({
+              uid: gp.uid,
+              email: gp.email,
+              displayName: gp.displayName || gp.fullName,
+              fullName: gp.fullName,
+              photoURL: gp.photoURL || gp.photoUrl,
+              photoUrl: gp.photoUrl || gp.photoURL,
+              idToken: gp.idToken,
+            }),
+          });
+          const data = await res.json();
+          if (isMounted && res.ok && data?.success && data?.user) {
+            if (data.sessionToken) {
+              try {
+                window.localStorage.setItem(
+                  SESSION_TOKEN_STORAGE_KEY,
+                  String(data.sessionToken)
+                );
+              } catch {
+                // ignore storage errors
+              }
+            }
+            if (data.state) updateDb(data.state);
+            await syncUserToFirestore(data.user);
+            if (data.user.role === 'admin') {
+              setIsAdminLoggedIn(true);
+              setCurrentUserId(null);
+              setActiveView('admin');
+            } else {
+              setIsAdminLoggedIn(false);
+              setCurrentUserId(data.user.id);
+              setActiveView('dashboard');
+            }
+            const langNow = readInitialUiLang();
+            showToast(
+              data.isNewUser
+                ? COPY[langNow].welcomeToast
+                : COPY[langNow].returnedUserToast
+            );
+            return;
+          }
+        } else if (
+          redirectOutcome.status === 'error' ||
+          redirectOutcome.status === 'cancelled'
+        ) {
+          const langNow = readInitialUiLang();
+          const localized = getLocalizedAuthErrorMessage(
+            redirectOutcome.errorCode || 'auth/unknown',
+            langNow
+          );
+          showUserErrorToast(localized.message);
+        }
+      } catch (err) {
+        console.error('[Promptron App] Google redirect sync error:', err);
+      }
+
+      // 2. Restore persistent server-signed session across page reloads
+      try {
+        const storedBearer = (() => {
+          try {
+            return window.localStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '';
+          } catch {
+            return '';
+          }
+        })();
+        const sessionHeaders: Record<string, string> = {};
+        if (storedBearer) {
+          sessionHeaders.Authorization = `Bearer ${storedBearer}`;
+        }
+        const sessionRes = await fetch('/api/auth/session', {
+          method: 'GET',
+          headers: sessionHeaders,
+          credentials: 'include',
         });
-        const data = await res.json();
-        if (res.ok && data?.success && data?.user) {
-          if (data.state) updateDb(data.state);
-          if (data.user.role === 'admin') {
+        if (!sessionRes.ok || !isMounted) return;
+        const sessionData = await sessionRes.json();
+        if (sessionData?.authenticated && sessionData?.user) {
+          if (sessionData.state) updateDb(sessionData.state);
+          if (sessionData.user.role === 'admin' && sessionData.user.id === 'admin-master') {
             setIsAdminLoggedIn(true);
             setCurrentUserId(null);
-            setActiveView('admin');
           } else {
-            setIsAdminLoggedIn(false);
-            setCurrentUserId(data.user.id);
-            setActiveView('dashboard');
+            setIsAdminLoggedIn(sessionData.user.role === 'admin' && sessionData.user.id === 'admin-master');
+            setCurrentUserId(sessionData.user.id);
           }
         }
-      })
-      .catch(() => {});
+      } catch {
+        // fallback to local storage session if offline
+      }
+    };
+
+    restoreSessionAndHandleRedirect();
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const activeTokenBalance = currentUser ? currentUser.tokens : guestTokens;
@@ -404,32 +593,56 @@ export default function App() {
 
   // Studio Composer State
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>('excel');
-  const [userInput, setUserInput] = useState<string>(INITIAL_FA_SAMPLE);
+  const [customDomain, setCustomDomain] = useState<string>('');
+  const [userInput, setUserInput] = useState<string>(() =>
+    readInitialUiLang() === 'en' ? INITIAL_EN_SAMPLE : INITIAL_FA_SAMPLE
+  );
   const [selectedMode, setSelectedMode] = useState<PromptModeId>('fast');
   const [outputLanguage, setOutputLanguage] =
     useState<OutputLanguageId>('English');
   const [targetAI, setTargetAI] = useState<TargetAIId>('chatgpt');
 
-  // Contextual Prompt Chaining (Project Thread Session State)
-  const [activeThreadSession, setActiveThreadSession] = useState<{
-    projectId: string;
-    projectTitle: string;
-    parentPromptId?: string;
-    steps: PromptThreadStep[];
-  } | null>(null);
+  // Contextual Prompt Chaining (Stateful Project Thread Session State)
+  const [activeThreadSession, setActiveThreadSession] =
+    useState<ActiveThreadSessionState | null>(() =>
+      readInitialActiveThreadSession()
+    );
+  const [chainTrailExpanded, setChainTrailExpanded] = useState(true);
 
-  // Mode 2 Interactive Step State
+  useEffect(() => {
+    try {
+      if (activeThreadSession) {
+        window.localStorage.setItem(
+          ACTIVE_THREAD_STORAGE_KEY,
+          JSON.stringify(activeThreadSession)
+        );
+      } else {
+        window.localStorage.removeItem(ACTIVE_THREAD_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeThreadSession]);
+
+  // Mode 2 Scope-Adaptive Interactive Interview State
   const [clarifyingOpen, setClarifyingOpen] = useState(false);
   const [clarifyingLoading, setClarifyingLoading] = useState(false);
   const [clarifyingQuestions, setClarifyingQuestions] = useState<
     ClarifyingQuestion[]
   >([]);
+  const [clarifyingScope, setClarifyingScope] =
+    useState<RequestScopeAssessment | null>(null);
   const [selectedClarifications, setSelectedClarifications] = useState<
     Record<string, string>
   >({});
 
-  // Prompt Generation & Result State
+  // Prompt Generation, Suggestions & Result State
   const [isGenerating, setIsGenerating] = useState(false);
+  const [liveFollowUpSuggestions, setLiveFollowUpSuggestions] = useState<
+    PromptSuggestionItem[]
+  >([]);
+  const [followUpSuggestionsLoading, setFollowUpSuggestionsLoading] =
+    useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [userErrorToast, setUserErrorToast] = useState<string | null>(null);
@@ -459,21 +672,26 @@ export default function App() {
 
   const [currentResult, setCurrentResult] = useState<GeneratedPromptItem>(
     () => {
+      const initEn = readInitialUiLang() === 'en';
       const initial = buildCleanPromptPair({
         category: 'excel',
         mode: 'fast',
         targetAI: 'chatgpt',
         outputLanguage: 'English',
-        userInput: INITIAL_FA_SAMPLE,
+        userInput: initEn ? INITIAL_EN_SAMPLE : INITIAL_FA_SAMPLE,
       });
       return {
         ...initial,
         id: 'prompt-initial',
-        title: 'فرمول سود و زیان ماهانه اکسل',
+        title: initEn
+          ? 'Monthly Excel Profit & Loss Formula'
+          : 'فرمول سود و زیان ماهانه اکسل',
         projectId: 'proj-excel-demo',
-        projectTitle: 'سیستم حسابداری و مالی اکسل',
+        projectTitle: initEn
+          ? 'Excel Financial & Accounting System'
+          : 'سیستم حسابداری و مالی اکسل',
         stepNumber: 1,
-        createdAt: '۱۴۰۵/۰۷/۲۸',
+        createdAt: initEn ? '2026/10/20' : '۱۴۰۵/۰۷/۲۸',
         saved: false,
       };
     }
@@ -483,20 +701,25 @@ export default function App() {
   const [guestLibraryItems, setGuestLibraryItems] = useState<
     GeneratedPromptItem[]
   >(() => {
+    const initEn = readInitialUiLang() === 'en';
     const secondSample = buildCleanPromptPair({
       category: 'general',
       mode: 'fast',
       targetAI: 'gemini',
-      outputLanguage: 'Persian',
-      userInput: 'برنامه غذایی و ورزشی هفتگی برای تناسب اندام در خانه',
+      outputLanguage: initEn ? 'English' : 'Persian',
+      userInput: initEn
+        ? 'Weekly healthy meal plan and 30-minute home workout routine'
+        : 'برنامه غذایی و ورزشی هفتگی برای تناسب اندام در خانه',
     });
     return [
       { ...currentResult, saved: true },
       {
         ...secondSample,
         id: 'prompt-sample-2',
-        title: 'برنامه غذایی و ورزشی هفتگی در خانه',
-        createdAt: '۱۴۰۵/۰۷/۲۸',
+        title: initEn
+          ? 'Weekly Home Fitness & Meal Schedule'
+          : 'برنامه غذایی و ورزشی هفتگی در خانه',
+        createdAt: initEn ? '2026/10/20' : '۱۴۰۵/۰۷/۲۸',
         saved: true,
       },
     ];
@@ -555,8 +778,11 @@ export default function App() {
     setTimeout(() => setToastMessage(null), 5000);
   };
 
-  // Start or continue a Project Thread from any existing prompt
-  const handleContinuePromptInThread = (baseItem: GeneratedPromptItem) => {
+  // Start or continue a Stateful Project Thread from any existing prompt
+  const handleContinuePromptInThread = (
+    baseItem: GeneratedPromptItem,
+    prefilledPreviousOutput?: string
+  ) => {
     const projId = baseItem.projectId || `proj-${baseItem.id}`;
     const projTitle =
       baseItem.projectTitle ||
@@ -576,6 +802,12 @@ export default function App() {
             title: p.title || p.userInput.slice(0, 40),
             userInput: p.userInput,
             concisePrompt: p.concisePrompt,
+            previousPrompt: p.previousPrompt,
+            previousOutput: p.previousOutput,
+            refinementNotes: p.refinementNotes,
+            nextObjective: p.nextObjective,
+            outputLanguage: p.outputLanguage,
+            createdAt: p.createdAt,
           }))
         : [
             {
@@ -584,6 +816,12 @@ export default function App() {
               title: baseItem.title || baseItem.userInput.slice(0, 40),
               userInput: baseItem.userInput,
               concisePrompt: baseItem.concisePrompt,
+              previousPrompt: baseItem.previousPrompt,
+              previousOutput: baseItem.previousOutput,
+              refinementNotes: baseItem.refinementNotes,
+              nextObjective: baseItem.nextObjective,
+              outputLanguage: baseItem.outputLanguage,
+              createdAt: baseItem.createdAt,
             },
           ];
 
@@ -591,30 +829,134 @@ export default function App() {
       projectId: projId,
       projectTitle: projTitle,
       parentPromptId: baseItem.id,
+      previousOutputDraft:
+        typeof prefilledPreviousOutput === 'string'
+          ? prefilledPreviousOutput
+          : baseItem.previousOutput || '',
+      refinementNotesDraft: '',
       steps: stepsList,
     });
+    setChainTrailExpanded(true);
     setSelectedCategory(baseItem.category);
+    if (baseItem.customDomain) {
+      setCustomDomain(baseItem.customDomain);
+    }
     setOutputLanguage(baseItem.outputLanguage);
     setTargetAI(baseItem.targetAI);
     setUserInput(
-      isFa
-        ? `گام بعدی برای «${projTitle}»: داشبورد تحلیلی و ماکروهای خودکار را به ساختار قبلی اضافه کن`
-        : `Next step for "${projTitle}": Add automated macros and executive KPI dashboard to the previous architecture`
+      prefilledPreviousOutput
+        ? isFa
+          ? `پرامپت مرحله ${stepsList.length + 1} را با تحلیل خروجی دریافتی و رفع نواقص ارتقا بده`
+          : `Refine Step ${stepsList.length + 1} based on the observed AI output above`
+        : isFa
+        ? `گام بعدی برای «${projTitle}»: خروجی قبلی را دقیق‌تر کن و معیارهای اجرایی و لبه را اضافه کن`
+        : `Next step for "${projTitle}": Expand the prior prompt with stricter edge cases and validation`
     );
     navigateToView('studio');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
     showToast(
       isFa
-        ? `حالت زنجیره پروژه فعال شد: گام ${stepsList.length + 1} در ادامه «${projTitle}»`
-        : `Project Thread active: Step ${stepsList.length + 1} continuing "${projTitle}"`
+        ? `حالت زنجیره حافظه‌دار فعال شد: گام ${stepsList.length + 1} در ادامه «${projTitle}»`
+        : `Stateful Chain active: Step ${stepsList.length + 1} continuing "${projTitle}"`
+    );
+  };
+
+  // Trigger a chained next step directly from an AI Studio follow-up suggestion chip
+  const handleSelectFollowUpSuggestion = (
+    baseItem: GeneratedPromptItem,
+    suggestion: PromptSuggestionItem,
+    prefilledPreviousOutput?: string
+  ) => {
+    const projId = baseItem.projectId || `proj-${baseItem.id}`;
+    const projTitle =
+      baseItem.projectTitle ||
+      baseItem.title ||
+      baseItem.userInput.slice(0, 40);
+
+    const existingSteps =
+      activeThreadSession && activeThreadSession.projectId === projId
+        ? activeThreadSession.steps
+        : [
+            {
+              id: baseItem.id,
+              stepNumber: baseItem.stepNumber || 1,
+              title: baseItem.title || baseItem.userInput.slice(0, 40),
+              userInput: baseItem.userInput,
+              concisePrompt: baseItem.concisePrompt,
+              previousPrompt: baseItem.previousPrompt,
+              previousOutput: baseItem.previousOutput,
+              refinementNotes: baseItem.refinementNotes,
+              nextObjective: baseItem.nextObjective,
+              outputLanguage: baseItem.outputLanguage,
+              createdAt: baseItem.createdAt,
+            },
+          ];
+
+    const refinementText = isFa ? suggestion.promptTextFa : suggestion.promptTextEn;
+    const labelText = isFa ? suggestion.labelFa : suggestion.labelEn;
+
+    setActiveThreadSession({
+      projectId: projId,
+      projectTitle: projTitle,
+      parentPromptId: baseItem.id,
+      previousOutputDraft:
+        typeof prefilledPreviousOutput === 'string'
+          ? prefilledPreviousOutput
+          : activeThreadSession?.previousOutputDraft ||
+            baseItem.previousOutput ||
+            '',
+      refinementNotesDraft: labelText,
+      steps: existingSteps,
+    });
+    setChainTrailExpanded(true);
+    setSelectedCategory(baseItem.category);
+    if (baseItem.customDomain) {
+      setCustomDomain(baseItem.customDomain);
+    }
+    setOutputLanguage(baseItem.outputLanguage);
+    setTargetAI(baseItem.targetAI);
+    setUserInput(refinementText);
+    setClarifyingOpen(false);
+    navigateToView('studio');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast(
+      isFa
+        ? `پیشنهاد «${labelText}» به گام بعدی زنجیره اضافه شد.`
+        : `Loaded follow-up step: "${labelText}"`
     );
   };
 
   const handleToggleLang = () => {
-    const nextLang = uiLang === 'fa' ? 'en' : 'fa';
+    const nextLang: 'fa' | 'en' = uiLang === 'fa' ? 'en' : 'fa';
+    document.documentElement.dir = nextLang === 'fa' ? 'rtl' : 'ltr';
+    document.documentElement.lang = nextLang;
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, nextLang);
+    } catch {
+      // ignore storage errors
+    }
     setUiLang(nextLang);
     const cat =
       CATEGORIES.find((c) => c.id === selectedCategory) || CATEGORIES[0];
     setUserInput(nextLang === 'fa' ? cat.examplesFa[0] : cat.examplesEn[0]);
+    setCurrentResult((prev) =>
+      prev.id === 'prompt-initial'
+        ? {
+            ...prev,
+            title:
+              nextLang === 'en'
+                ? 'Monthly Excel Profit & Loss Formula'
+                : 'فرمول سود و زیان ماهانه اکسل',
+            projectTitle:
+              nextLang === 'en'
+                ? 'Excel Financial & Accounting System'
+                : 'سیستم حسابداری و مالی اکسل',
+            userInput:
+              nextLang === 'en' ? INITIAL_EN_SAMPLE : INITIAL_FA_SAMPLE,
+            createdAt: nextLang === 'en' ? '2026/10/20' : '۱۴۰۵/۰۷/۲۸',
+          }
+        : prev
+    );
   };
 
   const handleSelectCategory = (catId: CategoryId) => {
@@ -733,37 +1075,64 @@ export default function App() {
 
     if (selectedMode === 'interactive' && !clarifyingOpen) {
       setClarifyingLoading(true);
+      const localScope = assessRequestScope(
+        userInput,
+        customDomain.trim(),
+        selectedCategory,
+        Boolean(activeThreadSession && activeThreadSession.steps.length > 0)
+      );
+      const clarifyController = new AbortController();
+      const clarifyTimer = setTimeout(() => clarifyController.abort(), 26000);
       try {
         const res = await fetch('/api/clarify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: clarifyController.signal,
           body: JSON.stringify({
             category: selectedCategory,
+            customDomain: customDomain.trim(),
             userInput,
             uiLang,
+            threadHistory: activeThreadSession?.steps || [],
             customApiKey,
             customerId: currentUser?.id || 'guest',
           }),
         });
+        clearTimeout(clarifyTimer);
         const data = await res.json();
         const qs: ClarifyingQuestion[] =
           data.questions ||
-          getDefaultClarifyingQuestions(selectedCategory, uiLang);
+          getDefaultClarifyingQuestions(
+            selectedCategory,
+            uiLang,
+            userInput,
+            customDomain.trim(),
+            {
+              hasThreadHistory: Boolean(
+                activeThreadSession && activeThreadSession.steps.length > 0
+              ),
+            }
+          );
         setClarifyingQuestions(qs);
-        const defaults: Record<string, string> = {};
-        qs.forEach((q) => {
-          if (q.options.length > 0) defaults[q.question] = q.options[0];
-        });
-        setSelectedClarifications(defaults);
+        setClarifyingScope(data.scope || localScope);
+        setSelectedClarifications({});
         setClarifyingOpen(true);
       } catch {
-        const qs = getDefaultClarifyingQuestions(selectedCategory, uiLang);
+        clearTimeout(clarifyTimer);
+        const qs = getDefaultClarifyingQuestions(
+          selectedCategory,
+          uiLang,
+          userInput,
+          customDomain.trim(),
+          {
+            hasThreadHistory: Boolean(
+              activeThreadSession && activeThreadSession.steps.length > 0
+            ),
+          }
+        );
         setClarifyingQuestions(qs);
-        const defaults: Record<string, string> = {};
-        qs.forEach((q) => {
-          if (q.options.length > 0) defaults[q.question] = q.options[0];
-        });
-        setSelectedClarifications(defaults);
+        setClarifyingScope(localScope);
+        setSelectedClarifications({});
         setClarifyingOpen(true);
       } finally {
         setClarifyingLoading(false);
@@ -791,10 +1160,27 @@ export default function App() {
 
     setIsGenerating(true);
     setErrorBanner(null);
+    setLiveFollowUpSuggestions([]);
 
     const nextStepNum = activeThreadSession
       ? activeThreadSession.steps.length + 1
       : 1;
+
+    const lastThreadStep = activeThreadSession
+      ? activeThreadSession.steps[activeThreadSession.steps.length - 1]
+      : undefined;
+    const previousPromptForChain = activeThreadSession
+      ? lastThreadStep?.concisePrompt || currentResult.concisePrompt || undefined
+      : undefined;
+    const previousOutputForChain = activeThreadSession?.previousOutputDraft.trim()
+      ? activeThreadSession.previousOutputDraft.trim()
+      : undefined;
+    const refinementNotesForChain = activeThreadSession?.refinementNotesDraft.trim()
+      ? activeThreadSession.refinementNotesDraft.trim()
+      : undefined;
+    const nextObjectiveForChain = activeThreadSession
+      ? userInput.trim()
+      : undefined;
 
     const selectedTierNumber: 1 | 2 | 3 =
       selectedMode === 'fast' ? 1 : selectedMode === 'interactive' ? 2 : 3;
@@ -804,6 +1190,7 @@ export default function App() {
     try {
       const requestPayload = {
         category: selectedCategory,
+        customDomain: customDomain.trim(),
         mode: selectedMode,
         tier: selectedTierNumber,
         targetAI,
@@ -814,6 +1201,10 @@ export default function App() {
         interactiveQA:
           selectedMode === 'interactive' ? activeInteractiveQAPairs : [],
         threadHistory: activeThreadSession ? activeThreadSession.steps : [],
+        previousPrompt: previousPromptForChain,
+        previousOutput: previousOutputForChain,
+        refinementNotes: refinementNotesForChain,
+        nextObjective: nextObjectiveForChain,
         projectId: activeThreadSession?.projectId,
         projectTitle: activeThreadSession?.projectTitle,
         parentPromptId: activeThreadSession?.parentPromptId,
@@ -926,7 +1317,7 @@ export default function App() {
                   userInput,
                   title: userInput.slice(0, 45),
                   concisePrompt: '',
-                  detailedPrompt: '',
+                  comprehensivePrompt: '',
                   createdAt: new Date().toLocaleDateString('fa-IR'),
                   saved: false,
                 }));
@@ -938,7 +1329,7 @@ export default function App() {
                   setCurrentResult((prev) => ({
                     ...prev,
                     concisePrompt: liveText,
-                    detailedPrompt: liveText,
+                    comprehensivePrompt: liveText,
                   }));
                 }
               } else if (eventType === 'complete') {
@@ -973,8 +1364,17 @@ export default function App() {
         throw new Error('Generation returned empty payload');
       }
 
+      if (generated.errorNotice) {
+        showUserErrorToast(
+          isFa
+            ? generated.errorNotice.messageFa
+            : generated.errorNotice.messageEn
+        );
+      }
+
       const enrichedItem: GeneratedPromptItem = {
         ...generated,
+        customDomain: customDomain.trim() || generated.customDomain,
         title: generated.title || userInput.slice(0, 45),
         projectId: activeThreadSession?.projectId || generated.projectId,
         projectTitle:
@@ -982,6 +1382,10 @@ export default function App() {
         parentPromptId:
           activeThreadSession?.parentPromptId || generated.parentPromptId,
         stepNumber: activeThreadSession ? nextStepNum : generated.stepNumber,
+        previousPrompt: previousPromptForChain || generated.previousPrompt,
+        previousOutput: previousOutputForChain || generated.previousOutput,
+        refinementNotes: refinementNotesForChain || generated.refinementNotes,
+        nextObjective: nextObjectiveForChain || generated.nextObjective,
         saved: false,
       };
 
@@ -991,26 +1395,81 @@ export default function App() {
       saveGeneratedPromptToStore(enrichedItem);
 
       if (activeThreadSession) {
+        const nextSteps: PromptThreadStep[] = [
+          ...activeThreadSession.steps,
+          {
+            id: enrichedItem.id,
+            stepNumber: nextStepNum,
+            title: enrichedItem.title || enrichedItem.userInput.slice(0, 40),
+            userInput: enrichedItem.userInput,
+            concisePrompt: enrichedItem.concisePrompt,
+            previousPrompt: previousPromptForChain,
+            previousOutput: previousOutputForChain,
+            refinementNotes: refinementNotesForChain,
+            nextObjective: nextObjectiveForChain,
+            outputLanguage: enrichedItem.outputLanguage,
+            createdAt: enrichedItem.createdAt,
+          },
+        ];
         setActiveThreadSession({
           ...activeThreadSession,
           parentPromptId: enrichedItem.id,
-          steps: [
-            ...activeThreadSession.steps,
-            {
-              id: enrichedItem.id,
-              stepNumber: nextStepNum,
-              title: enrichedItem.title || enrichedItem.userInput.slice(0, 40),
-              userInput: enrichedItem.userInput,
-              concisePrompt: enrichedItem.concisePrompt,
-            },
-          ],
+          previousOutputDraft: '',
+          refinementNotesDraft: '',
+          steps: nextSteps,
         });
+        if (currentUser && !isAdminLoggedIn) {
+          fetch('/api/threads/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userId: currentUser.id,
+              thread: {
+                id: activeThreadSession.projectId,
+                title: activeThreadSession.projectTitle,
+                category: selectedCategory,
+                customDomain: customDomain.trim() || undefined,
+                updatedAt: new Date().toISOString(),
+                steps: nextSteps,
+              },
+            }),
+          }).catch(() => {});
+        }
       }
       setClarifyingOpen(false);
+
+      // Asynchronously upgrade post-generation follow-up suggestions via AI Studio Suggestions endpoint
+      setFollowUpSuggestionsLoading(true);
+      fetch('/api/suggestions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'followup',
+          category: enrichedItem.category,
+          customDomain: enrichedItem.customDomain || '',
+          userInput: enrichedItem.userInput,
+          concisePrompt: enrichedItem.concisePrompt,
+          previousOutput: previousOutputForChain || '',
+          targetAI: enrichedItem.targetAI,
+          uiLang,
+          customApiKey,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((sData) => {
+          if (sData && Array.isArray(sData.suggestions) && sData.suggestions.length > 0) {
+            setLiveFollowUpSuggestions(sData.suggestions);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          setFollowUpSuggestionsLoading(false);
+        });
     } catch {
       showUserErrorToast(getUserFacingErrorToastMessage(uiLang));
       const fallback = buildCleanPromptPair({
         category: selectedCategory,
+        customDomain: customDomain.trim(),
         mode: selectedMode,
         targetAI,
         outputLanguage,
@@ -1018,6 +1477,10 @@ export default function App() {
         clarifications: selectedClarifications,
         interactiveQA: activeInteractiveQAPairs,
         threadHistory: activeThreadSession ? activeThreadSession.steps : [],
+        previousPrompt: previousPromptForChain,
+        previousOutput: previousOutputForChain,
+        refinementNotes: refinementNotesForChain,
+        nextObjective: nextObjectiveForChain,
         projectId: activeThreadSession?.projectId,
         projectTitle: activeThreadSession?.projectTitle,
         parentPromptId: activeThreadSession?.parentPromptId,
@@ -1036,6 +1499,8 @@ export default function App() {
         setActiveThreadSession({
           ...activeThreadSession,
           parentPromptId: item.id,
+          previousOutputDraft: '',
+          refinementNotesDraft: '',
           steps: [
             ...activeThreadSession.steps,
             {
@@ -1044,6 +1509,12 @@ export default function App() {
               title: item.title || item.userInput.slice(0, 40),
               userInput: item.userInput,
               concisePrompt: item.concisePrompt,
+              previousPrompt: previousPromptForChain,
+              previousOutput: previousOutputForChain,
+              refinementNotes: refinementNotesForChain,
+              nextObjective: nextObjectiveForChain,
+              outputLanguage: item.outputLanguage,
+              createdAt: item.createdAt,
             },
           ],
         });
@@ -1154,6 +1625,24 @@ export default function App() {
     (t) => t.status === 'open' || t.status === 'in_progress'
   ).length;
 
+  const getAuthRequestHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    try {
+      const token =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem(SESSION_TOKEN_STORAGE_KEY)
+          : null;
+      if (token && token.trim()) {
+        headers.Authorization = `Bearer ${token.trim()}`;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return headers;
+  };
+
   // Handle Admin Notification Click -> Deep Link directly to Admin module & entity
   const handleClickAdminNotification = (notif: AdminNotificationItem) => {
     const nextNotifs = db.notifications.map((n) =>
@@ -1162,10 +1651,11 @@ export default function App() {
     updateDb({ ...db, notifications: nextNotifs });
     fetch('/api/admin/notifications/read', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ notificationId: notif.id }),
+      headers: getAuthRequestHeaders(),
+      credentials: 'include',
+      body: JSON.stringify({ notifId: notif.id }),
     })
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.state) updateDb(data.state);
       })
@@ -1203,10 +1693,11 @@ export default function App() {
     updateDb({ ...db, notifications: nextNotifs });
     fetch('/api/admin/notifications/read', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthRequestHeaders(),
+      credentials: 'include',
       body: JSON.stringify({}),
     })
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.state) updateDb(data.state);
       })
@@ -1219,7 +1710,7 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col transition-colors ${
+      className={`min-h-screen flex flex-col overflow-x-clip transition-colors ${
         darkMode
           ? 'bg-gray-950 text-white'
           : 'bg-[#F8FAFD] text-[#1F1F1F]'
@@ -1238,7 +1729,7 @@ export default function App() {
         uiLang={uiLang}
         onToggleLang={handleToggleLang}
         darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+        onToggleDarkMode={handleToggleDarkMode}
         activeView={activeView}
         onSelectView={(view, subTab) => navigateToView(view, subTab)}
         tokenBalance={activeTokenBalance}
@@ -1262,15 +1753,25 @@ export default function App() {
           setCurrentUserId(null);
           setIsAdminLoggedIn(false);
           setApiModalOpen(false);
+          try {
+            window.localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+          } catch {
+            // ignore storage errors
+          }
+          fetch('/api/auth/logout', {
+            method: 'POST',
+            credentials: 'include',
+          }).catch(() => {});
+          signOutFirebaseSession().catch(() => {});
           navigateToView('studio');
         }}
       />
 
       {/* Welcome / Action Toast */}
       {toastMessage && (
-        <div className="fixed bottom-5 end-5 z-50 flex items-center gap-2 px-4 py-3 rounded-2xl bg-[#1E8E3E] text-white text-xs sm:text-sm font-bold m3-card-shadow max-w-md">
+        <div className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:end-5 z-[70] flex items-center gap-2 px-4 py-3 rounded-2xl bg-[#1E8E3E] text-white text-xs sm:text-sm font-bold m3-card-shadow max-w-[calc(100vw-1.5rem)] sm:max-w-md">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{sanitizeNoEmojiText(toastMessage)}</span>
+          <span className="min-w-0 break-words">{sanitizeNoEmojiText(toastMessage)}</span>
         </div>
       )}
 
@@ -1279,15 +1780,17 @@ export default function App() {
         <div
           data-testid="user-error-toast"
           role="alert"
-          className="fixed bottom-5 start-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-[#1F1F1F] dark:bg-gray-900 text-white border border-[#D93025]/50 text-xs sm:text-sm font-semibold m3-card-shadow max-w-md"
+          className="fixed bottom-4 inset-x-3 sm:inset-x-auto sm:bottom-5 sm:start-5 z-[70] flex items-center justify-between gap-2.5 px-4 py-3 rounded-2xl bg-[#1F1F1F] dark:bg-gray-900 text-white border border-[#D93025]/50 text-xs sm:text-sm font-semibold m3-card-shadow max-w-[calc(100vw-1.5rem)] sm:max-w-md"
         >
-          <AlertCircle className="w-4 h-4 text-[#F28B82] shrink-0" />
-          <span>{sanitizeNoEmojiText(userErrorToast)}</span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertCircle className="w-4 h-4 text-[#F28B82] shrink-0" />
+            <span className="min-w-0 break-words">{sanitizeNoEmojiText(userErrorToast)}</span>
+          </div>
           <button
             type="button"
             onClick={() => setUserErrorToast(null)}
             aria-label={isFa ? 'بستن اعلان خطا' : 'Dismiss error notification'}
-            className="ms-1 p-1 rounded-full hover:bg-white/10 text-gray-300 cursor-pointer"
+            className="ms-1 p-1.5 rounded-full hover:bg-white/10 text-gray-300 cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -1302,16 +1805,16 @@ export default function App() {
         )}
 
         {activeView === 'studio' && (
-          <div className="w-full max-w-[860px] mx-auto px-3 sm:px-6 pt-6 sm:pt-8 pb-20 relative z-10">
+          <div className="w-full max-w-[860px] mx-auto px-3 sm:px-6 pt-4 sm:pt-8 pb-16 sm:pb-20 relative z-10">
             {/* 1. Minimal Hero Greeting */}
-            <div className="text-center mb-6">
+            <div className="text-center mb-4 sm:mb-6">
               <h1
-                className="font-display text-2xl sm:text-3xl font-bold text-[#1F1F1F] dark:text-white tracking-tight"
+                className="font-display text-xl sm:text-3xl md:text-4xl font-bold text-[#1F1F1F] dark:text-white tracking-tight leading-snug"
                 style={{ textWrap: 'balance' }}
               >
                 {t.heroTitle}
               </h1>
-              <p className="mt-2 text-sm sm:text-base text-[#5F6368] dark:text-gray-300">
+              <p className="mt-1.5 sm:mt-2 text-xs sm:text-sm md:text-base text-[#5F6368] dark:text-gray-300 max-w-md sm:max-w-xl mx-auto leading-relaxed">
                 {t.heroSubtitle}
               </p>
             </div>
@@ -1320,14 +1823,14 @@ export default function App() {
             <section
               aria-label="Prompt Composer"
               data-testid="prompt-studio-composer-card"
-              className="w-full bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-composer-shadow p-3.5 sm:p-6 transition-all"
+              className="w-full bg-white dark:bg-gray-900 rounded-2xl sm:rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-composer-shadow p-3.5 sm:p-5 md:p-6 transition-all"
             >
               {/* Top Row Inside Card — Compact Category Chips + Sleek Project Thread Toggle */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-[#F1F3F4] dark:border-gray-800">
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 pb-3 border-b border-[#F1F3F4] dark:border-gray-800 min-w-0">
                 <div
                   role="tablist"
                   aria-label="Prompt Categories"
-                  className="flex flex-wrap items-center gap-1.5"
+                  className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto sm:overflow-visible no-scrollbar pb-0.5 sm:pb-0 -mx-1 px-1 max-w-full"
                 >
                   {CATEGORIES.map((cat) => {
                     const isSelected = selectedCategory === cat.id;
@@ -1338,7 +1841,7 @@ export default function App() {
                         role="tab"
                         aria-selected={isSelected}
                         onClick={() => handleSelectCategory(cat.id)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`min-h-[34px] sm:min-h-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                           isSelected
                             ? 'bg-[#E8F0FE] dark:bg-blue-950/80 text-[#1A73E8] dark:text-blue-300'
                             : 'bg-[#F8FAFD] dark:bg-gray-800 text-[#5F6368] dark:text-gray-300 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 hover:text-[#1F1F1F] dark:hover:text-white'
@@ -1351,11 +1854,11 @@ export default function App() {
                   })}
                 </div>
 
-                {/* Condensed Project Thread Linked-Icon Toggle near Input Box */}
+                {/* Condensed Project Thread Linked-Icon Banner near Input Box */}
                 {activeThreadSession ? (
                   <div
                     data-testid="project-thread-toggle"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#E6F4EA] dark:bg-emerald-950/70 border border-[#CEEAD6] dark:border-emerald-800 text-[11px] font-bold text-[#1E8E3E] dark:text-emerald-300"
+                    className="inline-flex items-center gap-1.5 py-1.5 px-3 rounded-full bg-[#E6F4EA] dark:bg-emerald-950/70 border border-[#CEEAD6] dark:border-emerald-800 text-xs font-bold text-[#1E8E3E] dark:text-emerald-300 max-w-full min-w-0"
                     title={
                       isFa
                         ? `زنجیره پروژه فعال: ${activeThreadSession.projectTitle} (${activeThreadSession.steps.length} گام قبلی)`
@@ -1363,10 +1866,15 @@ export default function App() {
                     }
                   >
                     <Link2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate max-w-[160px]">
-                      {isFa
-                        ? `گام ${activeThreadSession.steps.length + 1}: ${activeThreadSession.projectTitle}`
-                        : `Step ${activeThreadSession.steps.length + 1}: ${activeThreadSession.projectTitle}`}
+                    <span className="truncate min-w-0">
+                      <span>
+                        {isFa
+                          ? `گام ${activeThreadSession.steps.length + 1}: `
+                          : `Step ${activeThreadSession.steps.length + 1}: `}
+                      </span>
+                      <bdi dir="auto" data-testid="active-chain-title">
+                        {activeThreadSession.projectTitle}
+                      </bdi>
                     </span>
                     <button
                       type="button"
@@ -1374,7 +1882,7 @@ export default function App() {
                       aria-label={
                         isFa ? 'خروج از زنجیره پروژه' : 'Exit Project Thread'
                       }
-                      className="p-0.5 rounded-full hover:bg-emerald-200/60 dark:hover:bg-emerald-900 text-[#1E8E3E] dark:text-emerald-300 cursor-pointer"
+                      className="p-0.5 rounded-full hover:bg-emerald-200/60 dark:hover:bg-emerald-900 text-[#1E8E3E] dark:text-emerald-300 cursor-pointer shrink-0"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -1389,7 +1897,7 @@ export default function App() {
                         ? 'ادامه پرامپت قبلی در قالب زنجیره پروژه (Project Thread)'
                         : 'Continue previous prompt in Project Thread'
                     }
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#E6F4EA] dark:hover:bg-emerald-950/60 border border-[#E2E8F0] dark:border-gray-700 hover:border-[#CEEAD6] text-[11px] font-bold text-[#5F6368] dark:text-gray-300 hover:text-[#1E8E3E] dark:hover:text-emerald-300 transition-colors cursor-pointer shrink-0"
+                    className="self-start sm:self-auto inline-flex items-center gap-1.5 py-1.5 px-3 rounded-full bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#E6F4EA] dark:hover:bg-emerald-950/60 border border-[#E2E8F0] dark:border-gray-700 hover:border-[#CEEAD6] text-xs font-bold text-[#5F6368] dark:text-gray-300 hover:text-[#1E8E3E] dark:hover:text-emerald-300 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     <Link2 className="w-3.5 h-3.5 shrink-0 text-[#1E8E3E] dark:text-emerald-400" />
                     <span>
@@ -1400,9 +1908,10 @@ export default function App() {
               </div>
 
               {/* Middle Area — Clean Auto-Expanding Textarea */}
-              <div className="mt-4">
+              <div className="mt-3 sm:mt-4">
                 <textarea
                   id="studio-prompt-input"
+                  dir="auto"
                   rows={3}
                   value={userInput}
                   onChange={(e) => {
@@ -1415,12 +1924,97 @@ export default function App() {
                       : activeCategoryMeta.placeholderEn
                   }
                   aria-label={t.heroTitle}
-                  className="w-full resize-none bg-transparent text-[#1F1F1F] dark:text-white placeholder-[#5F6368]/65 dark:placeholder-gray-400 text-base sm:text-lg leading-relaxed focus:outline-none"
+                  className="w-full resize-none bg-transparent text-[#1F1F1F] dark:text-white placeholder-[#5F6368]/65 dark:placeholder-gray-400 text-sm sm:text-base leading-relaxed focus:outline-none"
                 />
 
+                {/* Custom Specialty / Domain Input (Optional Hyper-Specialization) */}
+                <div className="mt-2 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2">
+                  <label
+                    htmlFor="custom-domain-input"
+                    className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-[#5F6368] dark:text-gray-300 shrink-0"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-[#1A73E8] dark:text-blue-400 shrink-0" />
+                    <span>{isFa ? 'تخصص دلخواه:' : 'Specialty:'}</span>
+                  </label>
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      id="custom-domain-input"
+                      data-testid="custom-domain-input"
+                      dir="auto"
+                      type="text"
+                      value={customDomain}
+                      onChange={(e) => setCustomDomain(e.target.value)}
+                      placeholder={
+                        isFa
+                          ? 'مثلاً: حقوق، React، سئو'
+                          : 'e.g., Tax Law, React, SEO'
+                      }
+                      className="w-full min-h-[40px] sm:min-h-[36px] px-3 pe-8 py-1.5 rounded-xl bg-[#F8FAFD] dark:bg-gray-800/80 border border-[#E2E8F0] dark:border-gray-700 text-xs sm:text-[13px] text-[#1F1F1F] dark:text-white placeholder-[#5F6368]/65 dark:placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30 focus:border-[#1A73E8] transition-colors"
+                    />
+                    {customDomain.trim().length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomDomain('')}
+                        aria-label={isFa ? 'پاک کردن تخصص' : 'Clear custom specialty'}
+                        className="absolute inset-y-0 end-2 inline-flex items-center justify-center text-[#5F6368] hover:text-[#1F1F1F] dark:text-gray-400 dark:hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Domain-Aware Smart Starter Suggestions (AI Studio Style) */}
+                {(() => {
+                  const starterSuggestions = buildContextAwareStarterSuggestions({
+                    category: selectedCategory,
+                    customDomain,
+                    uiLang,
+                    userInput,
+                  });
+                  return (
+                    <div
+                      data-testid="starter-suggestions-bar"
+                      className="mt-2.5 pt-2.5 border-t border-[#F1F3F4] dark:border-gray-800/80"
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#1A73E8] dark:text-blue-400 mb-1.5">
+                        <Wand2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="min-w-0 break-words">
+                          {isFa
+                            ? customDomain.trim()
+                              ? `پیشنهادهای «${customDomain.trim()}»:`
+                              : 'پیشنهادهای شروع:'
+                            : customDomain.trim()
+                            ? `Ideas for "${customDomain.trim()}":`
+                            : 'Quick Starters:'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        {starterSuggestions.map((chip) => (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            data-testid={`starter-chip-${chip.id}`}
+                            onClick={() => {
+                              setUserInput(
+                                isFa ? chip.promptTextFa : chip.promptTextEn
+                              );
+                              setErrorBanner(null);
+                            }}
+                            className="min-h-[36px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-[#E8F0FE]/70 dark:bg-blue-950/50 hover:bg-[#D2E3FC] dark:hover:bg-blue-900/70 border border-[#D2E3FC] dark:border-blue-800/70 text-[#1A73E8] dark:text-blue-300 text-xs font-semibold transition-colors cursor-pointer text-start"
+                          >
+                            <Sparkles className="w-3 h-3 shrink-0" />
+                            <span>{isFa ? chip.labelFa : chip.labelEn}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {/* 3 Clickable Quick Examples Chips */}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-medium text-[#5F6368] dark:text-gray-400 me-1">
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="text-[11px] sm:text-xs font-medium text-[#5F6368] dark:text-gray-400 me-1">
                     {t.quickExamplesLabel}
                   </span>
                   {(isFa
@@ -1434,26 +2028,176 @@ export default function App() {
                         setUserInput(example);
                         setErrorBanner(null);
                       }}
-                      className="px-3 py-1 rounded-full bg-[#F1F3F4] dark:bg-gray-800 hover:bg-[#E8F0FE] dark:hover:bg-blue-950/70 text-[#5F6368] dark:text-gray-300 hover:text-[#1A73E8] dark:hover:text-blue-300 text-xs transition-colors cursor-pointer truncate max-w-[240px]"
+                      className="min-h-[34px] sm:min-h-0 px-3 py-1.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 hover:bg-[#E8F0FE] dark:hover:bg-blue-950/70 text-[#5F6368] dark:text-gray-300 hover:text-[#1A73E8] dark:hover:text-blue-300 text-xs transition-colors cursor-pointer truncate max-w-full sm:max-w-[240px]"
                     >
                       {example}
                     </button>
                   ))}
                 </div>
+
+                {/* Stateful Chain Memory & History Trail Panel */}
+                {activeThreadSession && (
+                  <div
+                    data-testid="stateful-chain-memory-panel"
+                    className="mt-3 p-3 sm:p-3.5 rounded-2xl bg-[#E6F4EA]/55 dark:bg-emerald-950/30 border border-[#CEEAD6] dark:border-emerald-800/80 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 py-1 px-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <History className="w-3.5 h-3.5 text-[#137333] dark:text-emerald-400 shrink-0" />
+                        <span className="text-xs font-bold text-[#137333] dark:text-emerald-300">
+                          {isFa
+                            ? `حافظه زنجیره (${activeThreadSession.steps.length} گام)`
+                            : `Chain Memory (${activeThreadSession.steps.length} step${activeThreadSession.steps.length > 1 ? 's' : ''})`}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="toggle-chain-trail-btn"
+                        onClick={() => setChainTrailExpanded((prev) => !prev)}
+                        className="min-h-[32px] sm:min-h-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/90 dark:bg-gray-900 border border-[#CEEAD6] dark:border-emerald-800 text-[11px] font-bold text-[#137333] dark:text-emerald-300 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <span>
+                          {chainTrailExpanded
+                            ? isFa
+                              ? 'بستن تاریخچه'
+                              : 'Hide Trail'
+                            : isFa
+                            ? 'تاریخچه گام‌ها'
+                            : 'Show Trail'}
+                        </span>
+                        {chainTrailExpanded ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+
+                    {chainTrailExpanded && (
+                      <div
+                        data-testid="chain-history-trail"
+                        className="space-y-2 max-h-48 overflow-y-auto pe-1"
+                      >
+                        {activeThreadSession.steps.map((step, sIdx) => (
+                          <div
+                            key={step.id || sIdx}
+                            className="py-1.5 px-3 rounded-xl bg-white/90 dark:bg-gray-900/90 border border-[#CEEAD6]/80 dark:border-emerald-900 text-xs space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2 font-bold text-[#1F1F1F] dark:text-white min-w-0">
+                              <span className="truncate min-w-0">
+                                <span>
+                                  {isFa
+                                    ? `گام ${step.stepNumber || sIdx + 1}: `
+                                    : `Step ${step.stepNumber || sIdx + 1}: `}
+                                </span>
+                                <bdi dir="auto">
+                                  {step.title || step.userInput}
+                                </bdi>
+                              </span>
+                            </div>
+                            <p
+                              dir="auto"
+                              data-testid="chain-step-prompt-preview"
+                              className="text-[11px] text-[#5F6368] dark:text-gray-300 line-clamp-2 break-words leading-relaxed"
+                            >
+                              {step.concisePrompt}
+                            </p>
+                            {step.previousOutput && (
+                              <p className="text-[11px] text-[#137333] dark:text-emerald-300 line-clamp-1">
+                                <strong>{isFa ? 'خروجی ثبت‌شده:' : 'Output:'}</strong>{' '}
+                                <bdi dir="auto">{step.previousOutput}</bdi>
+                              </p>
+                            )}
+                            {step.refinementNotes && (
+                              <p className="text-[11px] text-[#1A73E8] dark:text-blue-300 line-clamp-1">
+                                <strong>{isFa ? 'اصلاحیه:' : 'Refinement:'}</strong>{' '}
+                                <bdi dir="auto">{step.refinementNotes}</bdi>
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label
+                          htmlFor="chain-previous-output-input"
+                          className="block text-[11px] font-bold text-[#1F1F1F] dark:text-gray-200 mb-1"
+                        >
+                          {isFa
+                            ? 'خروجی قبلی AI (اختیاری)'
+                            : 'Prior AI Output (Optional)'}
+                        </label>
+                        <textarea
+                          id="chain-previous-output-input"
+                          data-testid="chain-previous-output-input"
+                          dir="auto"
+                          rows={2}
+                          value={activeThreadSession.previousOutputDraft}
+                          onChange={(e) =>
+                            setActiveThreadSession((prev) =>
+                              prev
+                                ? { ...prev, previousOutputDraft: e.target.value }
+                                : prev
+                            )
+                          }
+                          placeholder={
+                            isFa
+                              ? 'خروجی قبلی را اینجا بچسبانید...'
+                              : 'Paste prior AI output to refine...'
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-gray-900 border border-[#CEEAD6] dark:border-emerald-800 text-xs text-[#1F1F1F] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1E8E3E]/30 resize-y"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="chain-refinement-notes-input"
+                          className="block text-[11px] font-bold text-[#1F1F1F] dark:text-gray-200 mb-1"
+                        >
+                          {isFa
+                            ? 'نکات اصلاحی (اختیاری)'
+                            : 'Refinement Notes (Optional)'}
+                        </label>
+                        <textarea
+                          id="chain-refinement-notes-input"
+                          data-testid="chain-refinement-notes-input"
+                          dir="auto"
+                          rows={2}
+                          value={activeThreadSession.refinementNotesDraft}
+                          onChange={(e) =>
+                            setActiveThreadSession((prev) =>
+                              prev
+                                ? { ...prev, refinementNotesDraft: e.target.value }
+                                : prev
+                            )
+                          }
+                          placeholder={
+                            isFa
+                              ? 'مثلاً: مثال عددی و تست اضافه شود...'
+                              : 'e.g., Add edge cases, JSON schema, metrics...'
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-gray-900 border border-[#CEEAD6] dark:border-emerald-800 text-xs text-[#1F1F1F] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1E8E3E]/30 resize-y"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Single Compact Horizontal Control Bar Below Textarea */}
               <div
                 data-testid="compact-control-bar"
-                className="mt-4 pt-3.5 border-t border-[#F1F3F4] dark:border-gray-800 flex flex-wrap items-center justify-between gap-2"
+                className="mt-4 pt-3.5 border-t border-[#F1F3F4] dark:border-gray-800 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5"
               >
-                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
                   {/* Control 1: Compact 3-Tier Segmented Pill (سریع / تعاملی / پیشرفته) */}
                   <div
                     role="radiogroup"
                     aria-label="Prompt Mode"
                     data-testid="prompt-mode-selector"
-                    className="inline-flex items-center p-0.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 border border-[#E2E8F0]/70 dark:border-gray-700 shrink-0"
+                    className="inline-flex items-center p-0.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 border border-[#E2E8F0]/70 dark:border-gray-700 max-w-full overflow-x-auto no-scrollbar"
                   >
                     {PROMPT_MODES.map((modeItem) => {
                       const active = selectedMode === modeItem.id;
@@ -1482,7 +2226,7 @@ export default function App() {
                               setClarifyingOpen(false);
                             }
                           }}
-                          className={`px-2.5 py-1.5 rounded-full text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                          className={`min-h-[38px] sm:min-h-0 px-2.5 py-1.5 rounded-full text-[11px] sm:text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                             active
                               ? 'bg-white dark:bg-gray-900 text-[#1A73E8] dark:text-blue-400 shadow-2xs'
                               : 'text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white'
@@ -1504,7 +2248,7 @@ export default function App() {
                       onChange={(e) =>
                         setOutputLanguage(e.target.value as OutputLanguageId)
                       }
-                      className="ps-7 pe-6 py-1.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 hover:bg-[#E8EAED] dark:hover:bg-gray-700 border border-[#E2E8F0]/70 dark:border-gray-700 text-[11px] sm:text-xs font-semibold text-[#1F1F1F] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30 cursor-pointer appearance-none"
+                      className="min-h-[40px] sm:min-h-0 ps-7 pe-6 py-1.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 hover:bg-[#E8EAED] dark:hover:bg-gray-700 border border-[#E2E8F0]/70 dark:border-gray-700 text-[11px] sm:text-xs font-semibold text-[#1F1F1F] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30 cursor-pointer appearance-none"
                     >
                       {OUTPUT_LANGUAGE_OPTIONS.map((opt) => (
                         <option key={opt.id} value={opt.id}>
@@ -1515,7 +2259,7 @@ export default function App() {
                     <ChevronDown className="w-3 h-3 text-[#5F6368] dark:text-gray-400 absolute end-2 pointer-events-none" />
                   </div>
 
-                  {/* Control 3: Sleek Minimal Destination Agent Dropdown (ChatGPT, Claude (Claude Code), Gemini, DeepSeek (Codex), Grok (AntiGravity)) */}
+                  {/* Control 3: Sleek Minimal Destination Agent Dropdown (8 standalone platforms & agents) */}
                   <div
                     ref={destinationDropdownRef}
                     className="relative inline-block shrink-0"
@@ -1528,7 +2272,7 @@ export default function App() {
                       onClick={() =>
                         setDestinationDropdownOpen((prev) => !prev)
                       }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 hover:bg-[#E8F0FE] dark:hover:bg-gray-700 border border-[#E2E8F0]/70 dark:border-gray-700 text-[11px] sm:text-xs font-bold text-[#1F1F1F] dark:text-white transition-colors cursor-pointer"
+                      className="min-h-[40px] sm:min-h-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F1F3F4] dark:bg-gray-800 hover:bg-[#E8F0FE] dark:hover:bg-gray-700 border border-[#E2E8F0]/70 dark:border-gray-700 text-[11px] sm:text-xs font-bold text-[#1F1F1F] dark:text-white transition-colors cursor-pointer"
                     >
                       <span className="text-[#5F6368] dark:text-gray-400 font-medium">
                         {isFa ? 'مقصد:' : 'Agent:'}
@@ -1548,12 +2292,10 @@ export default function App() {
                         role="listbox"
                         aria-label="Destination Agent"
                         data-testid="destination-agent-menu"
-                        className="absolute bottom-full mb-2 start-0 z-40 w-60 rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow py-1.5 overflow-hidden"
+                        className="absolute bottom-full mb-2 start-0 z-30 w-60 max-w-[calc(100vw-2rem)] max-h-[60dvh] overflow-y-auto rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow py-1.5"
                       >
                         <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#5F6368] dark:text-gray-400 border-b border-[#F1F3F4] dark:border-gray-800">
-                          {isFa
-                            ? 'انتخاب هوش مصنوعی و ایجنت مقصد'
-                            : 'Select Destination AI Agent'}
+                          {isFa ? 'مدل مقصد' : 'Destination Agent'}
                         </div>
                         {TARGET_AI_OPTIONS.map((opt) => {
                           const isSelected = targetAI === opt.id;
@@ -1572,18 +2314,18 @@ export default function App() {
                                 }));
                                 setDestinationDropdownOpen(false);
                               }}
-                              className={`w-full px-3 py-2 text-start flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                              className={`w-full min-h-[42px] sm:min-h-0 px-3 py-2 text-start flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
                                 isSelected
                                   ? 'bg-[#E8F0FE] dark:bg-blue-950/70 text-[#1A73E8] dark:text-blue-300 font-bold'
                                   : 'text-[#1F1F1F] dark:text-gray-200 hover:bg-[#F8FAFD] dark:hover:bg-gray-800 font-medium'
                               }`}
                             >
-                              <div className="flex flex-col">
-                                <span dir="ltr" className="text-xs font-bold">
+                              <div className="flex flex-col min-w-0">
+                                <span dir="ltr" className="text-xs font-bold truncate">
                                   {opt.shortName}
                                 </span>
                                 {opt.badgeText && (
-                                  <span className="text-[10px] text-[#5F6368] dark:text-gray-400">
+                                  <span className="text-[10px] text-[#5F6368] dark:text-gray-400 truncate">
                                     {opt.badgeText}
                                   </span>
                                 )}
@@ -1604,7 +2346,7 @@ export default function App() {
                   type="button"
                   onClick={handleBuildClick}
                   disabled={isGenerating || clarifyingLoading}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+                  className="w-full sm:w-auto min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-5 py-2.5 sm:py-2 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
                 >
                   {isGenerating || clarifyingLoading ? (
                     <>
@@ -1631,122 +2373,257 @@ export default function App() {
               )}
             </section>
 
-            {/* 3. Interactive Step for Mode 2 (Refined Q&A Data Flow) */}
+            {/* 3. Scope-Adaptive Interactive Interview for Mode 2 */}
             {clarifyingOpen && (
               <section
                 aria-label={t.clarifyTitle}
-                className="mt-5 p-5 sm:p-6 rounded-3xl bg-[#FEF7E0]/90 dark:bg-gray-900 border border-[#F9AB00] dark:border-amber-700 m3-card-shadow transition-all"
+                data-testid="interactive-interview-panel"
+                className="mt-5 p-4 sm:p-6 rounded-3xl bg-[#FEF7E0]/90 dark:bg-gray-900 border border-[#F9AB00] dark:border-amber-700 m3-card-shadow transition-all"
               >
-                <div className="mb-4">
-                  <h2 className="text-sm sm:text-base font-bold text-[#1F1F1F] dark:text-white">
-                    {t.clarifyTitle}
-                  </h2>
-                  <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-0.5">
-                    {t.clarifySubtitle}
-                  </p>
-                </div>
-
-                <div className="space-y-3.5">
-                  {clarifyingQuestions.map((q, qIndex) => (
-                    <div
-                      key={q.id || qIndex}
-                      className="p-4 rounded-2xl bg-white dark:bg-gray-800 border border-[#FDE293] dark:border-gray-700 space-y-2.5"
-                    >
-                      <div className="text-xs sm:text-sm font-bold text-[#1F1F1F] dark:text-white">
-                        {q.question}
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        {q.options.map((opt) => {
-                          const isChosen =
-                            selectedClarifications[q.question] === opt;
-                          return (
-                            <button
-                              key={opt}
-                              type="button"
-                              onClick={() =>
-                                setSelectedClarifications((prev) => ({
-                                  ...prev,
-                                  [q.question]: opt,
-                                }))
-                              }
-                              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer border ${
-                                isChosen
-                                  ? 'bg-[#1A73E8] text-white border-[#1A73E8]'
-                                  : 'bg-[#F8FAFD] dark:bg-gray-900 text-[#5F6368] dark:text-gray-300 border-[#E2E8F0] dark:border-gray-700 hover:bg-[#F1F3F4] dark:hover:bg-gray-700'
-                              }`}
-                            >
-                              {isChosen && <Check className="w-3.5 h-3.5" />}
-                              <span>{opt}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div>
-                        <input
-                          type="text"
-                          value={selectedClarifications[q.question] || ''}
-                          onChange={(e) =>
-                            setSelectedClarifications((prev) => ({
-                              ...prev,
-                              [q.question]: e.target.value,
-                            }))
-                          }
-                          placeholder={
-                            isFa
-                              ? 'یا پاسخ دقیق‌تر خود را اینجا بنویسید...'
-                              : 'Or type your custom answer here...'
-                          }
-                          aria-label={q.question}
-                          className="w-full px-3.5 py-1.5 rounded-xl bg-[#F8FAFD] dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white focus:outline-none focus:border-[#1A73E8]"
-                        />
-                      </div>
+                <div className="flex flex-wrap items-start justify-between gap-2.5 mb-4">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm sm:text-base font-bold text-[#1F1F1F] dark:text-white">
+                        {t.clarifyTitle}
+                      </h2>
+                      {clarifyingScope && (
+                        <span
+                          data-testid="interactive-scope-badge"
+                          className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-white dark:bg-gray-800 border border-[#FDE293] dark:border-amber-700 text-[11px] font-bold text-[#B06000] dark:text-amber-300"
+                        >
+                          {isFa
+                            ? clarifyingScope.labelFa
+                            : clarifyingScope.labelEn}
+                        </span>
+                      )}
+                      <span
+                        data-testid="interactive-answered-counter"
+                        className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#E8F0FE] dark:bg-blue-950/70 text-[11px] font-bold text-[#1A73E8] dark:text-blue-300"
+                      >
+                        {isFa
+                          ? `${activeInteractiveQAPairs.length} از ${clarifyingQuestions.length} پاسخ`
+                          : `${activeInteractiveQAPairs.length}/${clarifyingQuestions.length} answered`}
+                      </span>
                     </div>
-                  ))}
+                    <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-1">
+                      {isFa
+                        ? 'به هر تعداد سوال که می‌خواهید پاسخ دهید و پرامپت را بسازید.'
+                        : 'Answer any questions below, then generate your prompt.'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    data-testid="quick-fill-defaults-btn"
+                    onClick={() => {
+                      const defaults: Record<string, string> = {};
+                      clarifyingQuestions.forEach((q) => {
+                        if (selectedClarifications[q.question]?.trim()) {
+                          defaults[q.question] = selectedClarifications[q.question];
+                        } else if (q.options.length > 0) {
+                          defaults[q.question] = q.options[0];
+                        }
+                      });
+                      setSelectedClarifications(defaults);
+                    }}
+                    className="min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-full bg-white dark:bg-gray-800 border border-[#FDE293] dark:border-amber-700 text-[11px] font-bold text-[#B06000] dark:text-amber-300 hover:bg-[#FEF7E0] whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    {isFa ? 'پر کردن پیش‌فرض' : 'Fill Defaults'}
+                  </button>
                 </div>
 
-                {/* Live Concatenated Payload Preview (Original Request + System Questions + User Answers) */}
-                {activeInteractiveQAPairs.length > 0 && (
+                {(() => {
+                  const shouldGroup =
+                    clarifyingQuestions.length >= 5 &&
+                    clarifyingQuestions.some((q) => q.groupFa || q.groupEn);
+
+                  const groups: Array<{
+                    label: string;
+                    items: Array<{ q: ClarifyingQuestion; idx: number }>;
+                  }> = [];
+
+                  if (shouldGroup) {
+                    const groupMap = new Map<
+                      string,
+                      Array<{ q: ClarifyingQuestion; idx: number }>
+                    >();
+                    clarifyingQuestions.forEach((q, idx) => {
+                      const label =
+                        (isFa ? q.groupFa : q.groupEn) ||
+                        (isFa ? 'جزئیات تخصصی تکمیلی' : 'Additional Specialist Context');
+                      const arr = groupMap.get(label) || [];
+                      arr.push({ q, idx });
+                      groupMap.set(label, arr);
+                    });
+                    groupMap.forEach((items, label) => groups.push({ label, items }));
+                  } else {
+                    groups.push({
+                      label: '',
+                      items: clarifyingQuestions.map((q, idx) => ({ q, idx })),
+                    });
+                  }
+
+                  return (
+                    <div className="space-y-4">
+                      {groups.map((grp, gIdx) => (
+                        <div key={gIdx} className="space-y-3">
+                          {grp.label && (
+                            <div className="text-xs font-bold text-[#B06000] dark:text-amber-300 px-1 flex items-center gap-1.5">
+                              <Layers className="w-3.5 h-3.5 shrink-0" />
+                              <span>{grp.label}</span>
+                            </div>
+                          )}
+                          {grp.items.map(({ q, idx: qIndex }) => (
+                            <div
+                              key={q.id || qIndex}
+                              data-testid={`clarifying-question-${qIndex}`}
+                              className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-gray-800 border border-[#FDE293] dark:border-gray-700 space-y-2.5"
+                            >
+                              <div className="text-xs sm:text-sm font-bold text-[#1F1F1F] dark:text-white flex items-start justify-between gap-2">
+                                <span>
+                                  {qIndex + 1}. {q.question}
+                                </span>
+                                {selectedClarifications[q.question]?.trim() && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedClarifications((prev) => {
+                                        const next = { ...prev };
+                                        delete next[q.question];
+                                        return next;
+                                      })
+                                    }
+                                    className="text-[11px] font-semibold text-[#5F6368] hover:text-[#D93025] dark:text-gray-400 cursor-pointer shrink-0"
+                                  >
+                                    {isFa ? 'پاک کردن' : 'Clear'}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {q.options.map((opt) => {
+                                  const isChosen =
+                                    selectedClarifications[q.question] === opt;
+                                  return (
+                                    <button
+                                      key={opt}
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedClarifications((prev) => {
+                                          if (prev[q.question] === opt) {
+                                            const next = { ...prev };
+                                            delete next[q.question];
+                                            return next;
+                                          }
+                                          return {
+                                            ...prev,
+                                            [q.question]: opt,
+                                          };
+                                        })
+                                      }
+                                      className={`min-h-[44px] sm:min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer border text-start ${
+                                        isChosen
+                                          ? 'bg-[#1A73E8] text-white border-[#1A73E8]'
+                                          : 'bg-[#F8FAFD] dark:bg-gray-900 text-[#5F6368] dark:text-gray-300 border-[#E2E8F0] dark:border-gray-700 hover:bg-[#F1F3F4] dark:hover:bg-gray-700'
+                                      }`}
+                                    >
+                                      {isChosen && (
+                                        <Check className="w-3.5 h-3.5 shrink-0" />
+                                      )}
+                                      <span>{opt}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div>
+                                <input
+                                  type="text"
+                                  value={selectedClarifications[q.question] || ''}
+                                  onChange={(e) =>
+                                    setSelectedClarifications((prev) => ({
+                                      ...prev,
+                                      [q.question]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={
+                                    isFa
+                                      ? 'یا پاسخ دلخواه / جزئیات دقیق خود را بنویسید (اختیاری)...'
+                                      : 'Or type your custom answer / edge-case note (optional)...'
+                                  }
+                                  aria-label={q.question}
+                                  className="w-full min-h-[44px] sm:min-h-[38px] px-3.5 py-2 sm:py-1.5 rounded-xl bg-[#F8FAFD] dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white focus:outline-none focus:border-[#1A73E8]"
+                                />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+
+                {/* Live Concatenated Payload Preview (Original Request + System Questions + User Answers + Chain Memory) */}
+                {(activeInteractiveQAPairs.length > 0 ||
+                  Boolean(activeThreadSession)) && (
                   <div className="mt-4 p-3.5 rounded-2xl bg-white/90 dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700">
                     <div className="text-[11px] font-bold text-[#1A73E8] dark:text-blue-400 mb-1">
                       {isFa
-                        ? 'پیش‌نمایش داده ترکیبی ارسالی به هسته هوش مصنوعی (خواسته اصلی + سوالات سیستم + پاسخ‌های شما):'
-                        : 'Concatenated Payload Preview (Original Request + System Questions + Your Answers):'}
+                        ? 'پیش‌نمایش داده ترکیبی ارسالی به هسته هوش مصنوعی (خواسته اصلی + پاسخ‌های فعلی + حافظه زنجیره):'
+                        : 'Concatenated Payload Preview (Request + Current Answers + Chain Memory):'}
                     </div>
                     <pre
                       dir="ltr"
-                      className="text-[11px] font-mono text-[#5F6368] dark:text-gray-300 whitespace-pre-wrap text-left leading-relaxed"
+                      className="text-[11px] font-mono text-[#5F6368] dark:text-gray-300 whitespace-pre-wrap text-left leading-relaxed max-h-40 overflow-y-auto"
                     >
                       {
                         buildInteractiveConcatenatedContext({
                           userInput,
+                          customDomain: customDomain.trim(),
                           interactiveQA: activeInteractiveQAPairs,
                           threadHistory: activeThreadSession?.steps,
+                          previousOutput:
+                            activeThreadSession?.previousOutputDraft,
+                          refinementNotes:
+                            activeThreadSession?.refinementNotesDraft,
+                          nextObjective: activeThreadSession
+                            ? userInput
+                            : undefined,
                         }).concatenatedString
                       }
                     </pre>
                   </div>
                 )}
 
-                <div className="mt-4 flex items-center justify-end gap-2.5">
+                <div className="mt-4 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
                   <button
                     type="button"
                     onClick={() => setClarifyingOpen(false)}
-                    className="px-4 py-2 rounded-full bg-white dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-semibold text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white cursor-pointer"
+                    className="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-full bg-white dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-semibold text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white cursor-pointer"
                   >
                     {t.backBtn}
                   </button>
                   <button
                     type="button"
+                    data-testid="generate-with-current-answers-btn"
                     onClick={executeGeneratePrompt}
                     disabled={isGenerating}
-                    className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+                    className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:py-2 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer disabled:opacity-60"
                   >
                     {isGenerating ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <Sparkles className="w-4 h-4" />
                     )}
-                    <span>{t.generateFinalBtn}</span>
+                    <span>
+                      {isFa
+                        ? activeInteractiveQAPairs.length <
+                          clarifyingQuestions.length
+                          ? 'تولید بهترین پرامپت با پاسخ‌های فعلی'
+                          : t.generateFinalBtn
+                        : activeInteractiveQAPairs.length <
+                          clarifyingQuestions.length
+                        ? 'Generate Best Prompt With Current Answers'
+                        : t.generateFinalBtn}
+                    </span>
                   </button>
                 </div>
               </section>
@@ -1763,6 +2640,10 @@ export default function App() {
               customApiKey={customApiKey}
               onSavePromptWithTitle={handleSavePromptWithTitle}
               onContinueInThread={handleContinuePromptInThread}
+              onSelectFollowUpSuggestion={handleSelectFollowUpSuggestion}
+              suggestedFollowUpsOverride={liveFollowUpSuggestions}
+              suggestionsLoading={followUpSuggestionsLoading}
+              onNotify={showToast}
             />
 
             {/* 5. Triple Model Showcase (Fast vs Interactive vs Agentic) */}
@@ -1897,43 +2778,66 @@ export default function App() {
             }
             history={walletHistory}
             onRequireLogin={() => setAuthModalOpen(true)}
-            onSubmitReceiptOrder={(params) => {
+            onSubmitReceiptOrder={async (params) => {
               if (!currentUser) {
                 setAuthModalOpen(true);
-                return { success: false, errorFa: 'ابتدا وارد شوید' };
+                return {
+                  success: false,
+                  errorFa: 'لطفاً ابتدا وارد حساب کاربری خود شوید.',
+                  errorEn: 'Please sign in first.',
+                };
               }
-              const res = submitReceiptOrder(db, {
-                user: currentUser,
-                ...params,
-              });
-              if (res.success && res.updatedDb) {
-                updateDb(res.updatedDb);
-                fetch('/api/orders', {
+              try {
+                const response = await fetch('/api/orders', {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: getAuthRequestHeaders(),
+                  credentials: 'include',
                   body: JSON.stringify({
                     userId: currentUser.id,
-                    ...params,
+                    packageId: params.pkg.id,
+                    pkg: params.pkg,
+                    depositorName: params.depositorName,
+                    cardLast4: params.cardLast4,
+                    trackingCode: params.trackingCode,
+                    paymentDateTime: params.paymentDateTime,
+                    receiptImageDataUrl: params.receiptImageDataUrl,
+                    paidAmountToman: params.paidAmountToman,
+                    notes: params.notes,
                   }),
-                })
-                  .then((r) => r.json())
-                  .then((data) => {
-                    if (data?.state) updateDb(data.state);
-                  })
-                  .catch(() => {});
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data?.success) {
+                  return {
+                    success: false,
+                    errorFa:
+                      data?.errorFa ||
+                      'ثبت فیش واریزی در سرور ناموفق بود. لطفاً مجدداً تلاش کنید.',
+                    errorEn:
+                      data?.errorEn ||
+                      'Failed to store payment receipt on server.',
+                  };
+                }
+                if (data.state) {
+                  updateDb(data.state);
+                }
                 setDashboardSubTab('orders');
                 setActiveView('dashboard');
+                const orderIdText = data?.order?.id ? ` (#${data.order.id})` : '';
                 showToast(
                   isFa
-                    ? `فیش واریزی شما با موفقیت ثبت شد و پس از تایید مدیریت (${db.settings.adminNotificationEmail})، بسته شما فعال خواهد شد.`
-                    : `Receipt submitted! Your package will activate once approved by Admin (${db.settings.adminNotificationEmail}).`
+                    ? `فیش واریزی شما${orderIdText} با موفقیت در سرور ثبت شد و برای تایید مدیریت ارسال گردید.`
+                    : `Receipt${orderIdText} saved securely and sent to Admin for approval.`
                 );
+                return { success: true };
+              } catch {
+                return {
+                  success: false,
+                  errorFa:
+                    'ارتباط با سرور هنگام ثبت فیش برقرار نشد. لطفاً مجدداً تلاش کنید.',
+                  errorEn:
+                    'Network error while submitting payment receipt. Please retry.',
+                };
               }
-              return {
-                success: res.success,
-                errorFa: res.errorFa,
-                errorEn: res.errorEn,
-              };
             }}
           />
         )}
@@ -2185,72 +3089,169 @@ export default function App() {
               setAdminSelectedTicketId(null);
               setAdminInspectingUserId(null);
             }}
-            onApproveOrder={(orderId) => {
-              const nextDb = approveOrderByAdmin(db, orderId);
-              updateDb(nextDb);
-              fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/approve`, {
-                method: 'POST',
-              })
-                .then((r) => r.json())
-                .then((data) => {
-                  if (data?.state) updateDb(data.state);
-                })
-                .catch(() => {});
-              showToast(
-                isFa
-                  ? `فیش #${orderId} تایید شد و توکن‌ها + روزهای اعتبار به حساب مشتری اضافه گردید.`
-                  : `Order #${orderId} approved and customer account credited!`
-              );
+            onApproveOrder={async (orderId) => {
+              try {
+                const response = await fetch(
+                  `/api/admin/orders/${encodeURIComponent(orderId)}/approve`,
+                  {
+                    method: 'POST',
+                    headers: getAuthRequestHeaders(),
+                    credentials: 'include',
+                  }
+                );
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data?.success) {
+                  const errMsg =
+                    (isFa ? data?.errorFa : data?.errorEn) ||
+                    (isFa
+                      ? `خطا در تایید فیش #${orderId} در سرور.`
+                      : `Failed to approve order #${orderId} on server.`);
+                  showToast(errMsg);
+                  return {
+                    success: false,
+                    errorFa: data?.errorFa || errMsg,
+                    errorEn: data?.errorEn || errMsg,
+                  };
+                }
+                if (data.state) {
+                  updateDb(data.state);
+                }
+                if (data.alreadyApproved) {
+                  showToast(
+                    isFa
+                      ? `فیش #${orderId} قبلاً تایید شده بود (از شارژ تکراری جلوگیری شد).`
+                      : `Order #${orderId} was already approved (duplicate credit prevented).`
+                  );
+                } else if (data.user) {
+                  showToast(
+                    isFa
+                      ? `فیش #${orderId} تایید و در دیتابیس ثبت شد. موجودی جدید «${data.user.fullName}»: ${data.user.tokens.toLocaleString('fa-IR')} توکن.`
+                      : `Order #${orderId} approved & persisted! ${data.user.fullName} now has ${data.user.tokens} tokens.`
+                  );
+                } else {
+                  showToast(
+                    isFa
+                      ? `فیش #${orderId} تایید شد و توکن‌ها + روزهای اعتبار به حساب مشتری اضافه گردید.`
+                      : `Order #${orderId} approved and customer account credited!`
+                  );
+                }
+                return { success: true };
+              } catch {
+                const msg = isFa
+                  ? 'خطای ارتباط با سرور هنگام تایید فیش واریزی.'
+                  : 'Network error while approving payment receipt.';
+                showToast(msg);
+                return { success: false, errorFa: msg, errorEn: msg };
+              }
             }}
-            onRejectOrder={(orderId, reason) => {
-              const nextDb = rejectOrderByAdmin(db, orderId, reason);
-              updateDb(nextDb);
-              fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/reject`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ reason }),
-              })
-                .then((r) => r.json())
-                .then((data) => {
-                  if (data?.state) updateDb(data.state);
-                })
-                .catch(() => {});
-              showToast(
-                isFa
-                  ? `فیش #${orderId} رد شد و علت به مشتری اعلام گردید.`
-                  : `Order #${orderId} rejected.`
-              );
+            onRejectOrder={async (orderId, reason) => {
+              try {
+                const response = await fetch(
+                  `/api/admin/orders/${encodeURIComponent(orderId)}/reject`,
+                  {
+                    method: 'POST',
+                    headers: getAuthRequestHeaders(),
+                    credentials: 'include',
+                    body: JSON.stringify({ reason }),
+                  }
+                );
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data?.success) {
+                  const errMsg =
+                    (isFa ? data?.errorFa : data?.errorEn) ||
+                    (isFa
+                      ? `رد فیش #${orderId} در سرور ناموفق بود.`
+                      : `Failed to reject order #${orderId}.`);
+                  showToast(errMsg);
+                  return { success: false, errorFa: errMsg, errorEn: errMsg };
+                }
+                if (data.state) {
+                  updateDb(data.state);
+                }
+                showToast(
+                  isFa
+                    ? `فیش #${orderId} رد شد و علت به مشتری اعلام گردید.`
+                    : `Order #${orderId} rejected.`
+                );
+                return { success: true };
+              } catch {
+                const msg = isFa
+                  ? 'خطای ارتباط با سرور هنگام رد فیش.'
+                  : 'Network error while rejecting receipt.';
+                showToast(msg);
+                return { success: false, errorFa: msg, errorEn: msg };
+              }
             }}
-            onUpdateUserByAdmin={(updatedUser) => {
-              const nextUsers = db.users.map((u) =>
-                u.id === updatedUser.id ? updatedUser : u
-              );
-              updateDb({ ...db, users: nextUsers });
-              fetch(`/api/admin/users/${encodeURIComponent(updatedUser.id)}`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(updatedUser),
-              })
-                .then((r) => r.json())
-                .then((data) => {
-                  if (data?.state) updateDb(data.state);
-                })
-                .catch(() => {});
-              showToast(
-                isFa
-                  ? `اطلاعات و اعتبار کاربر «${updatedUser.fullName}» بروزرسانی شد.`
-                  : `Updated user ${updatedUser.fullName}.`
-              );
+            onUpdateUserByAdmin={async (updatedUser) => {
+              const sanitizedUser = {
+                ...updatedUser,
+                tokens: Math.max(0, Math.round(Number(updatedUser.tokens) || 0)),
+                remainingDays: Math.max(
+                  0,
+                  Math.round(Number(updatedUser.remainingDays) || 0)
+                ),
+              };
+              try {
+                const response = await fetch(
+                  `/api/admin/users/${encodeURIComponent(sanitizedUser.id)}`,
+                  {
+                    method: 'PUT',
+                    headers: getAuthRequestHeaders(),
+                    credentials: 'include',
+                    body: JSON.stringify(sanitizedUser),
+                  }
+                );
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data?.success) {
+                  const errMsg =
+                    (isFa ? data?.errorFa : data?.errorEn) ||
+                    (isFa
+                      ? 'ذخیره تغییرات کاربر و موجودی توکن در سرور ناموفق بود.'
+                      : 'Failed to persist user and token updates on server.');
+                  showToast(errMsg);
+                  return {
+                    success: false,
+                    errorFa: data?.errorFa || errMsg,
+                    errorEn: data?.errorEn || errMsg,
+                  };
+                }
+                if (data.state) {
+                  updateDb(data.state);
+                } else if (data.user) {
+                  setDb((prev) => {
+                    const next = {
+                      ...prev,
+                      users: prev.users.map((u) =>
+                        u.id === data.user.id ? data.user : u
+                      ),
+                    };
+                    saveSaasDatabase(next);
+                    return next;
+                  });
+                }
+                const savedUser = data.user || sanitizedUser;
+                showToast(
+                  isFa
+                    ? `تغییرات کاربر «${savedUser.fullName}» (${savedUser.tokens.toLocaleString('fa-IR')} توکن) با موفقیت در پایگاه داده ذخیره شد.`
+                    : `Saved user ${savedUser.fullName} (${savedUser.tokens} tokens) persistently to database.`
+                );
+                return { success: true, user: savedUser };
+              } catch {
+                const msg = isFa
+                  ? 'خطای شبکه هنگام ذخیره تغییرات کاربر در سرور.'
+                  : 'Network error while saving user changes.';
+                showToast(msg);
+                return { success: false, errorFa: msg, errorEn: msg };
+              }
             }}
             onToggleBanUser={(userId, nextStatus) => {
-              const nextDb = setUserBanStatusByAdmin(db, userId, nextStatus);
-              updateDb(nextDb);
               fetch(`/api/admin/users/${encodeURIComponent(userId)}/ban`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthRequestHeaders(),
+                credentials: 'include',
                 body: JSON.stringify({ status: nextStatus }),
               })
-                .then((r) => r.json())
+                .then((r) => (r.ok ? r.json() : null))
                 .then((data) => {
                   if (data?.state) updateDb(data.state);
                 })
@@ -2267,14 +3268,12 @@ export default function App() {
               );
             }}
             onDeleteUserByAdmin={(userId) => {
-              updateDb({
-                ...db,
-                users: db.users.filter((u) => u.id !== userId),
-              });
               fetch(`/api/admin/users/${encodeURIComponent(userId)}`, {
                 method: 'DELETE',
+                headers: getAuthRequestHeaders(),
+                credentials: 'include',
               })
-                .then((r) => r.json())
+                .then((r) => (r.ok ? r.json() : null))
                 .then((data) => {
                   if (data?.state) updateDb(data.state);
                 })
@@ -2357,10 +3356,11 @@ export default function App() {
               updateDb(res.updatedDb);
               fetch('/api/admin/purge', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthRequestHeaders(),
+                credentials: 'include',
                 body: JSON.stringify(options),
               })
-                .then((r) => r.json())
+                .then((r) => (r.ok ? r.json() : null))
                 .then((data) => {
                   if (data?.state) updateDb(data.state);
                 })
@@ -2382,21 +3382,26 @@ export default function App() {
               });
               fetch('/api/admin/settings', {
                 method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
+                headers: getAuthRequestHeaders(),
+                credentials: 'include',
                 body: JSON.stringify({
                   settings: nextSettings,
                   packages: nextPackages,
                 }),
               })
-                .then((r) => r.json())
+                .then((r) => (r.ok ? r.json() : null))
                 .then((data) => {
                   if (data?.state) updateDb(data.state);
                 })
                 .catch(() => {});
             }}
             onSendTestAdminEmail={() => {
-              fetch('/api/admin/test-email', { method: 'POST' })
-                .then((r) => r.json())
+              fetch('/api/admin/test-email', {
+                method: 'POST',
+                headers: getAuthRequestHeaders(),
+                credentials: 'include',
+              })
+                .then((r) => (r.ok ? r.json() : null))
                 .then((data) => {
                   if (data?.state) updateDb(data.state);
                 })

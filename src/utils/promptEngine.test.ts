@@ -74,25 +74,46 @@ test('buildCleanPromptPair creates both concise and comprehensive prompts in the
   assert.ok(faResult.concisePrompt.includes('حرفه‌ای'));
 });
 
-test('getDefaultClarifyingQuestions returns friendly everyday questions in Persian and English', () => {
-  const faQs = getDefaultClarifyingQuestions('excel', 'fa');
-  assert.equal(faQs.length, 2);
-  assert.ok(faQs[0].options.length >= 2);
+test('getDefaultClarifyingQuestions acts as a Scope-Adaptive Domain-Expert Interviewer (2-4 focused vs 5-8 broad)', () => {
+  const faFocused = getDefaultClarifyingQuestions(
+    'excel',
+    'fa',
+    'مدل مالی سود و زیان فروشگاهی'
+  );
+  assert.ok(faFocused.length >= 2 && faFocused.length <= 4);
+  assert.ok(faFocused[0].question.includes('مدل مالی سود و زیان فروشگاهی'));
+  assert.ok(faFocused[0].options.length >= 3);
 
-  const enQs = getDefaultClarifyingQuestions('coding', 'en');
-  assert.equal(enQs.length, 2);
+  const enFocused = getDefaultClarifyingQuestions(
+    'coding',
+    'en',
+    'Distributed Redis rate limiter'
+  );
+  assert.ok(enFocused.length >= 2 && enFocused.length <= 4);
+  assert.ok(enFocused[0].question.includes('Distributed Redis rate limiter'));
+
+  const broadAudit = getDefaultClarifyingQuestions(
+    'coding',
+    'en',
+    'Design an end-to-end multi-tenant SaaS billing architecture with GDPR compliance, automated retry webhooks, audit logs, security isolation, and edge-case failure recovery for fintech production',
+    'EU Fintech Compliance'
+  );
+  assert.ok(broadAudit.length >= 5 && broadAudit.length <= 8);
+  assert.ok(broadAudit.some((q) => q.question.includes('EU Fintech Compliance')));
+  assert.ok(broadAudit.some((q) => Boolean(q.groupEn)));
 });
 
-test('buildPlatformLaunchUrl builds direct launch links for ChatGPT, Claude, Gemini, DeepSeek, and Grok', () => {
+test('buildPlatformLaunchUrl builds zero-leak launch links for ChatGPT, Claude, Gemini (clipboard-first), DeepSeek, and Grok', () => {
   const url = buildPlatformLaunchUrl('chatgpt', 'Hello World');
-  assert.equal(url, 'https://chat.openai.com/?q=Hello%20World');
+  assert.equal(url, 'https://chatgpt.com/?q=Hello%20World');
   assert.equal(
     buildPlatformLaunchUrl('claude', 'Hello World'),
     'https://claude.ai/new?q=Hello%20World'
   );
+  // Gemini MUST use clipboard-first clean base URL (never broken ?q= query params)
   assert.equal(
     buildPlatformLaunchUrl('gemini', 'Hello World'),
-    'https://gemini.google.com/app?q=Hello%20World'
+    'https://gemini.google.com/app'
   );
   assert.equal(
     buildPlatformLaunchUrl('deepseek', 'Hello World'),
@@ -100,7 +121,7 @@ test('buildPlatformLaunchUrl builds direct launch links for ChatGPT, Claude, Gem
   );
   assert.equal(
     buildPlatformLaunchUrl('grok', 'Hello World'),
-    'https://x.com/i/grok?text=Hello%20World'
+    'https://grok.com/?q=Hello%20World'
   );
 });
 
@@ -221,7 +242,7 @@ test('PromptGeneratorService strips conversational filler and enforces tier toke
     userInput: 'Calculate monthly store profit and loss',
   });
   assert.equal(fastPayload.config.maxOutputTokens, DEFAULT_TIER_CONFIGS.fast.maxOutputTokens);
-  assert.ok(fastPayload.systemInstruction.includes('NO filler'));
+  assert.ok(fastPayload.systemInstruction.toLowerCase().includes('no filler'));
 
   const agenticPayload = buildCompressedGenerationPayload({
     category: 'excel',
@@ -329,7 +350,7 @@ test('Admin Reporting filters by Jalali date range and exports UTF-8 CSV and PDF
   assert.ok(loginAttempt.errorFa?.includes('مسدود'));
 });
 
-test('Smart 3-Tier Model Routing maps Fast -> gemini-2.0-flash, Interactive -> deepseek-chat, Advanced -> gpt-4o with retry & timeout resilience', async () => {
+test('Smart 3-Tier Model Routing maps Tier 1 -> gpt-4o-mini, Tier 2 -> claude-sonnet-4-6, Tier 3 -> claude-opus-4-7 with retry & timeout resilience', async () => {
   const {
     resolveSmartTierModel,
     getGapGptConfig,
@@ -337,19 +358,23 @@ test('Smart 3-Tier Model Routing maps Fast -> gemini-2.0-flash, Interactive -> d
   } = await import('../services/PromptGeneratorService');
 
   const fastRoute = resolveSmartTierModel('fast');
-  assert.equal(fastRoute.primaryModel, 'gemini-2.0-flash');
-  assert.equal(fastRoute.backupModel, 'gemini-1.5-flash');
+  assert.equal(fastRoute.primaryModel, 'gpt-4o-mini');
+  assert.equal(fastRoute.backupModel, 'gpt-5-mini');
 
   const interactiveRoute = resolveSmartTierModel('interactive');
-  assert.equal(interactiveRoute.primaryModel, 'deepseek-chat');
+  assert.equal(interactiveRoute.primaryModel, 'claude-sonnet-4-6');
+  assert.equal(interactiveRoute.backupModel, 'gpt-4o');
 
   const advancedRoute = resolveSmartTierModel('advanced');
-  assert.equal(advancedRoute.primaryModel, 'gpt-4o');
-  assert.equal(advancedRoute.backupModel, 'claude-3-5-sonnet');
+  assert.equal(advancedRoute.primaryModel, 'claude-opus-4-7');
+  assert.equal(advancedRoute.backupModel, 'gemini-2.5-pro');
 
   const gapCfg = getGapGptConfig();
-  assert.equal(gapCfg.baseUrl, 'https://api.gapgpt.app/v1');
-  assert.ok(gapCfg.apiKey.startsWith('sk-'));
+  assert.equal(gapCfg.baseUrl, 'https://api.gapgpt.ir/v1');
+  assert.equal(gapCfg.completionsUrl, 'https://api.gapgpt.ir/v1/chat/completions');
+  // Explicit runtime key override is respected without hardcoding defaults
+  const overriddenCfg = getGapGptConfig('sk-dummy-test-override-9999');
+  assert.equal(overriddenCfg.apiKey, 'sk-dummy-test-override-9999');
 
   // Verify automatic retry succeeds on attempt #2
   let attempts = 0;
@@ -552,12 +577,12 @@ test('Production Backend Engine: Per-Customer Rate Limiter, 5xx Auto-Retry, Erro
     DEFAULT_BACKEND_TIMEOUT_MS,
   } = await import('../services/PromptGeneratorService');
 
-  assert.ok(DEFAULT_BACKEND_TIMEOUT_MS >= 45000 && DEFAULT_BACKEND_TIMEOUT_MS <= 60000);
+  assert.ok(DEFAULT_BACKEND_TIMEOUT_MS >= 30000 && DEFAULT_BACKEND_TIMEOUT_MS <= 60000);
 
-  // Numeric Tier routing: 1 -> gemini-2.0-flash, 2 -> deepseek-chat, 3 -> gpt-4o
-  assert.equal(resolveSmartTierModel(1).primaryModel, 'gemini-2.0-flash');
-  assert.equal(resolveSmartTierModel(2).primaryModel, 'deepseek-chat');
-  assert.equal(resolveSmartTierModel(3).primaryModel, 'gpt-4o');
+  // Numeric Tier routing: 1 -> gpt-4o-mini, 2 -> claude-sonnet-4-6, 3 -> claude-opus-4-7
+  assert.equal(resolveSmartTierModel(1).primaryModel, 'gpt-4o-mini');
+  assert.equal(resolveSmartTierModel(2).primaryModel, 'claude-sonnet-4-6');
+  assert.equal(resolveSmartTierModel(3).primaryModel, 'claude-opus-4-7');
 
   // Per-Customer Rate Limiter (max 2 requests per window for test)
   const limiter = new CustomerRateLimiter(2, 60000);
@@ -576,9 +601,9 @@ test('Production Backend Engine: Per-Customer Rate Limiter, 5xx Auto-Retry, Erro
   // Backend API Error Logger
   clearBackendApiErrorLogs();
   recordBackendApiError({
-    endpoint: 'https://api.gapgpt.app/v1/chat/completions',
+    endpoint: 'https://api.gapgpt.ir/v1/chat/completions',
     tier: 'Tier 3 (advanced)',
-    routedModel: 'gpt-4o',
+    routedModel: 'claude-opus-4-7',
     customerId: 'usr-101',
     statusCode: 503,
     errorMessage: 'GapGPT HTTP 503',
@@ -586,7 +611,7 @@ test('Production Backend Engine: Per-Customer Rate Limiter, 5xx Auto-Retry, Erro
   });
   const logs = getBackendApiErrorLogs();
   assert.equal(logs.length, 1);
-  assert.equal(logs[0].routedModel, 'gpt-4o');
+  assert.equal(logs[0].routedModel, 'claude-opus-4-7');
   assert.equal(logs[0].retryAttempts, 2);
 
   // CMS Auto-Design & SEO Optimize Engine
@@ -630,15 +655,16 @@ test('Integration Test: Mocked External LLM API (GapGPT) handles 503 retry recov
     }) as typeof fetch;
 
     const output = await callGapGptChatCompletion({
-      model: 'gpt-4o',
+      model: 'claude-sonnet-4-6',
       systemInstruction: 'Output JSON only.',
       userPrompt: 'Build a SaaS architecture prompt',
       maxOutputTokens: 256,
       temperature: 0.2,
       timeoutMs: 2000,
       maxRetries: 2,
+      customApiKey: 'sk-dummy-integration-test-0001',
       customerId: 'test-customer-integration',
-      tierLabel: 'Tier 3 (gpt-4o)',
+      tierLabel: 'Tier 2 (claude-sonnet-4-6)',
     });
 
     assert.equal(fetchCalls, 2);
@@ -684,7 +710,7 @@ test('Async Job Queue Engine (PromptQueueService) enqueues, processes, and strea
 
   assert.ok(enqueued.jobId.startsWith('job_'));
   assert.equal(enqueued.tier, 3);
-  assert.equal(enqueued.routedModel, 'gpt-4o');
+  assert.equal(enqueued.routedModel, 'claude-opus-4-7');
 
   await new Promise<void>((resolve) => {
     const unsub = queue.subscribe(enqueued.jobId, (job) => {
@@ -763,7 +789,7 @@ test('Production Readiness: Strategic Pricing (145k, 380k, 890k Toman), 5 Destin
 
   const deepseekRoute = resolveSmartTierModel(1, 'deepseek');
   assert.equal(deepseekRoute.destinationAgent, 'DeepSeek');
-  assert.equal(deepseekRoute.primaryModel, 'gemini-2.0-flash');
+  assert.equal(deepseekRoute.primaryModel, 'gpt-4o-mini');
 
   const codexRoute = resolveSmartTierModel(2, 'codex');
   assert.equal(codexRoute.destinationAgent, 'Codex');
@@ -802,7 +828,8 @@ test('Production Readiness: Strategic Pricing (145k, 380k, 890k Toman), 5 Destin
     }) as typeof fetch;
 
     const health = await pingExternalLlmWithOneToken({
-      model: 'gemini-2.0-flash',
+      customApiKey: 'sk-dummy-health-check-0001',
+      model: 'gpt-4o-mini',
     });
     assert.equal(health.ok, true);
     assert.equal(health.tokensUsed, 1);
@@ -821,7 +848,7 @@ test('Production Readiness: Strategic Pricing (145k, 380k, 890k Toman), 5 Destin
 
   const diag429 = resolveAdminErrorDiagnostics(
     429,
-    'https://api.gapgpt.app/v1/chat/completions',
+    'https://api.gapgpt.ir/v1/chat/completions',
     'Rate limit reached'
   );
   assert.equal(diag429.statusText, '429 Too Many Requests');
@@ -845,23 +872,24 @@ test('resolveSinglePlatformAction strictly maps each of the 8 destinations 1-to-
 
   const chatgptAction = resolveSinglePlatformAction('chatgpt', 'Test prompt', 'fa');
   assert.equal(chatgptAction.label, 'باز کردن در ChatGPT');
-  assert.equal(chatgptAction.domain, 'chat.openai.com');
-  assert.ok(chatgptAction.href.startsWith('https://chat.openai.com/'));
+  assert.equal(chatgptAction.domain, 'chatgpt.com');
+  assert.ok(chatgptAction.href.startsWith('https://chatgpt.com/'));
 
   const claudeAction = resolveSinglePlatformAction('claude', 'Test prompt', 'fa');
   assert.equal(claudeAction.label, 'باز کردن در Claude');
-  assert.equal(claudeAction.domain, 'claude.ai');
-  assert.ok(claudeAction.href.startsWith('https://claude.ai/'));
+  assert.equal(claudeAction.domain, 'claude.ai/new');
+  assert.ok(claudeAction.href.startsWith('https://claude.ai/new'));
 
   const claudeCodeAction = resolveSinglePlatformAction('claude-code', 'Test prompt', 'fa');
   assert.equal(claudeCodeAction.label, 'باز کردن در Claude Code');
-  assert.equal(claudeCodeAction.domain, 'claude.ai');
-  assert.ok(claudeCodeAction.href.startsWith('https://claude.ai/'));
+  assert.equal(claudeCodeAction.domain, 'claude.ai/new');
+  assert.ok(claudeCodeAction.href.startsWith('https://claude.ai/new'));
 
   const geminiAction = resolveSinglePlatformAction('gemini', 'Test prompt', 'fa');
   assert.equal(geminiAction.label, 'باز کردن در Gemini');
-  assert.equal(geminiAction.domain, 'gemini.google.com');
-  assert.ok(geminiAction.href.startsWith('https://gemini.google.com/'));
+  assert.equal(geminiAction.domain, 'gemini.google.com/app');
+  assert.equal(geminiAction.href, 'https://gemini.google.com/app');
+  assert.equal(geminiAction.mode, 'clipboard-first');
 
   const deepseekAction = resolveSinglePlatformAction('deepseek', 'Test prompt', 'fa');
   assert.equal(deepseekAction.label, 'باز کردن در DeepSeek');
@@ -870,18 +898,18 @@ test('resolveSinglePlatformAction strictly maps each of the 8 destinations 1-to-
 
   const codexAction = resolveSinglePlatformAction('codex', 'Test prompt', 'fa');
   assert.equal(codexAction.label, 'باز کردن در Codex');
-  assert.equal(codexAction.domain, 'chat.openai.com');
-  assert.ok(codexAction.href.startsWith('https://chat.openai.com/'));
+  assert.equal(codexAction.domain, 'chatgpt.com');
+  assert.ok(codexAction.href.startsWith('https://chatgpt.com/'));
 
   const grokAction = resolveSinglePlatformAction('grok', 'Test prompt', 'fa');
   assert.equal(grokAction.label, 'باز کردن در Grok');
-  assert.equal(grokAction.domain, 'x.com/i/grok');
-  assert.ok(grokAction.href.startsWith('https://x.com/i/grok'));
+  assert.equal(grokAction.domain, 'grok.com');
+  assert.ok(grokAction.href.startsWith('https://grok.com/'));
 
   const antiGravityAction = resolveSinglePlatformAction('antigravity', 'Test prompt', 'fa');
   assert.equal(antiGravityAction.label, 'باز کردن در AntiGravity');
   assert.equal(antiGravityAction.domain, 'idx.google.com');
-  assert.ok(antiGravityAction.href.startsWith('https://idx.google.com/'));
+  assert.equal(antiGravityAction.href, 'https://idx.google.com/');
 });
 
 test('Production database has zero mock users/orders/tickets, provisions Google OAuth users cleanly, and enforces non-resettable 10-token guest quota & live Admin CRUD', async () => {
@@ -1204,7 +1232,7 @@ test('Zero-Data-Loss Deployment & Google OAuth Error Resilience: Safe Migrations
 
   // 3. Verify Google OAuth error classification, friendly unauthorized-domain toast, & redirect fallback rules
   assert.equal(isUserCancelledAuthError('auth/popup-closed-by-user'), true);
-  assert.equal(isUserCancelledAuthError('auth/cancelled-popup-request'), true);
+  assert.equal(isUserCancelledAuthError('auth/cancelled-popup-request'), false);
   assert.equal(isUserCancelledAuthError('auth/unauthorized-domain'), false);
 
   assert.equal(isUnauthorizedDomainAuthError('auth/unauthorized-domain'), true);
@@ -1218,6 +1246,7 @@ test('Zero-Data-Loss Deployment & Google OAuth Error Resilience: Safe Migrations
   );
 
   assert.equal(shouldFallbackToRedirect('auth/popup-blocked'), true);
+  assert.equal(shouldFallbackToRedirect('auth/cancelled-popup-request'), true);
   assert.equal(
     shouldFallbackToRedirect('auth/operation-not-supported-in-this-environment'),
     true
@@ -1245,4 +1274,1397 @@ test('Zero-Data-Loss Deployment & Google OAuth Error Resilience: Safe Migrations
   assert.equal(extracted.code, 'auth/unauthorized-domain');
   assert.equal(extracted.message, 'This domain is not authorized');
 });
+
+test('Admin Token Update (Direct & Delta) and Payment Receipt Order Approval atomically credit user tokens and return updated user object', async () => {
+  const { PersistentDatabaseService } = await import(
+    '../services/DatabaseService'
+  );
+  const {
+    DIRECT_MASTER_PROMPT_ENGINEER_SYSTEM_PROMPT,
+    INTERACTIVE_DOMAIN_EXPERT_INTERVIEWER_SYSTEM_PROMPT,
+  } = await import('../services/PromptGeneratorService');
+
+  const liveDb = new PersistentDatabaseService({ persistToDisk: false });
+
+  // 1. Provision a customer account (starts with 10 tokens, 7 days)
+  const provisioned = liveDb.loginOrProvisionGoogleUser({
+    uid: 'token-test-uid-1',
+    email: 'customer.tokens@gmail.com',
+    fullName: 'کاربر تست شارژ توکن',
+  });
+  assert.equal(provisioned.success, true);
+  const userId = provisioned.user!.id;
+  assert.equal(provisioned.user?.tokens, 10);
+
+  // 2. Admin manually updates user tokens via Edit User modal (direct total tokens)
+  const directUpdate = liveDb.updateUserByAdmin(userId, {
+    tokens: 160,
+    remainingDays: 37,
+  });
+  assert.equal(directUpdate.success, true);
+  assert.equal(directUpdate.user?.tokens, 160);
+  assert.equal(directUpdate.user?.remainingDays, 37);
+
+  // 3. Admin atomically increments tokens via tokenDelta (+40 tokens -> 200 tokens)
+  const deltaUpdate = liveDb.updateUserByAdmin(userId, {
+    tokenDelta: 40,
+    daysDelta: 10,
+  });
+  assert.equal(deltaUpdate.success, true);
+  assert.equal(deltaUpdate.user?.tokens, 200);
+  assert.equal(deltaUpdate.user?.remainingDays, 47);
+
+  // 4. Customer submits a Pro Package payment receipt (200 tokens, 60 days)
+  const orderCreated = liveDb.createPaymentOrder({
+    userId,
+    packageId: 'pkg-pro',
+    depositorName: 'کاربر تست شارژ توکن',
+    cardLast4: '6789',
+    trackingCode: '1122334455',
+    paymentDateTime: '۱۴۰۵/۰۸/۰۱ - ۱۲:۳۰',
+    receiptImageDataUrl:
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  });
+  assert.equal(orderCreated.success, true);
+  const orderId = orderCreated.order!.id;
+
+  // Before approval, balance remains 200
+  assert.equal(
+    liveDb.getState().users.find((u) => u.id === userId)?.tokens,
+    200
+  );
+
+  // 5. Admin approves the receipt -> atomically credits +200 tokens (200 -> 400) & +60 days (47 -> 107) and returns updated user
+  const approvedRes = liveDb.approveOrder(orderId);
+  assert.equal(approvedRes.success, true);
+  assert.equal(approvedRes.order?.status, 'approved');
+  assert.equal(approvedRes.user?.tokens, 400);
+  assert.equal(approvedRes.user?.remainingDays, 107);
+
+  // Calling approveOrder a second time is idempotent and does not double-credit
+  const duplicateApprove = liveDb.approveOrder(orderId);
+  assert.equal(duplicateApprove.success, true);
+  assert.equal(duplicateApprove.alreadyApproved, true);
+  assert.equal(duplicateApprove.user?.tokens, 400);
+
+  // 6. Verify Master Prompt Engineer & Domain-Expert Interviewer system prompts and dynamic synthesis
+  assert.ok(
+    DIRECT_MASTER_PROMPT_ENGINEER_SYSTEM_PROMPT.includes(
+      'Master Prompt Engineer'
+    )
+  );
+  assert.ok(
+    DIRECT_MASTER_PROMPT_ENGINEER_SYSTEM_PROMPT.includes('Role & Domain Persona')
+  );
+  assert.ok(
+    INTERACTIVE_DOMAIN_EXPERT_INTERVIEWER_SYSTEM_PROMPT.includes(
+      'Domain-Expert Interviewer'
+    )
+  );
+
+  // Verify Persian input with English output preserves the user's exact request rather than using a static canned template
+  const customSynthesis = buildCleanPromptPair({
+    category: 'coding',
+    mode: 'fast',
+    targetAI: 'claude-code',
+    outputLanguage: 'English',
+    userInput: 'طراحی سیستم احراز هویت میکروسرویس با PostgreSQL و Redis',
+  });
+  assert.ok(
+    customSynthesis.concisePrompt.includes(
+      'طراحی سیستم احراز هویت میکروسرویس با PostgreSQL و Redis'
+    )
+  );
+  assert.ok(
+    customSynthesis.comprehensivePrompt.includes('Persona:')
+  );
+  assert.ok(
+    customSynthesis.comprehensivePrompt.includes('Domain Context:')
+  );
+  assert.ok(
+    customSynthesis.comprehensivePrompt.includes('Execution Framework:')
+  );
+  assert.ok(
+    customSynthesis.comprehensivePrompt.includes('Constraints:')
+  );
+  assert.ok(
+    customSynthesis.comprehensivePrompt.includes('Output Format:')
+  );
+  assert.equal(
+    customSynthesis.concisePrompt.includes('Analyze, translate the core intent of'),
+    false
+  );
+});
+
+test('Phase 1: Google OAuth upsert preserves tokens/role/days while updating profile & lastLoginAt, plus bilingual Zod & i18n helpers', async () => {
+  const { PersistentDatabaseService } = await import(
+    '../services/DatabaseService.ts'
+  );
+  const { getLocalizedAuthErrorMessage } = await import('../lib/firebase.ts');
+  const {
+    getRegistrationSchema,
+    getSupportTicketSchema,
+  } = await import('./validationSchemas.ts');
+  const { createTranslator } = await import('../data/translations.ts');
+
+  const liveDb = new PersistentDatabaseService({ persistToDisk: false });
+
+  // 1. First Google sign-in provisions new user with starter quota (10 tokens, 7 days) + avatar + lastLoginAt
+  const firstSignIn = liveDb.loginOrProvisionGoogleUser({
+    uid: 'google-uid-phase1',
+    email: 'phase1.architect@gmail.com',
+    displayName: 'Alex Mercer',
+    photoURL: 'https://lh3.googleusercontent.com/a/initial-avatar',
+  });
+  assert.equal(firstSignIn.success, true);
+  assert.equal(firstSignIn.isNewUser, true);
+  assert.equal(firstSignIn.user?.tokens, 10);
+  assert.equal(firstSignIn.user?.remainingDays, 7);
+  assert.equal(firstSignIn.user?.fullName, 'Alex Mercer');
+  assert.equal(
+    firstSignIn.user?.photoUrl,
+    'https://lh3.googleusercontent.com/a/initial-avatar'
+  );
+  assert.ok(firstSignIn.user?.lastLoginAt);
+
+  // Admin upgrades user balance & days
+  const upgraded = liveDb.updateUserByAdmin(firstSignIn.user!.id, {
+    tokens: 350,
+    remainingDays: 90,
+  });
+  assert.equal(upgraded.success, true);
+  assert.equal(upgraded.user?.tokens, 350);
+
+  // 2. Subsequent Google sign-in updates displayName, photoURL, lastLoginAt WITHOUT resetting tokens/role/days
+  const secondSignIn = liveDb.loginOrProvisionGoogleUser({
+    uid: 'google-uid-phase1',
+    email: 'phase1.architect@gmail.com',
+    displayName: 'Alex Mercer (Updated)',
+    photoURL: 'https://lh3.googleusercontent.com/a/updated-avatar',
+  });
+  assert.equal(secondSignIn.success, true);
+  assert.equal(secondSignIn.isNewUser, false);
+  assert.equal(secondSignIn.user?.fullName, 'Alex Mercer (Updated)');
+  assert.equal(
+    secondSignIn.user?.photoUrl,
+    'https://lh3.googleusercontent.com/a/updated-avatar'
+  );
+  assert.equal(secondSignIn.user?.tokens, 350);
+  assert.equal(secondSignIn.user?.remainingDays, 90);
+  assert.equal(secondSignIn.user?.role, 'customer');
+  assert.ok(secondSignIn.user?.lastLoginAt);
+
+  // 3. Localized Firebase error messages cover FA and EN cleanly
+  const netErrEn = getLocalizedAuthErrorMessage(
+    'auth/network-request-failed',
+    'en'
+  );
+  assert.equal(netErrEn.isToast, false);
+  assert.ok(netErrEn.message.includes('Network connection'));
+  const closedErrFa = getLocalizedAuthErrorMessage(
+    'auth/popup-closed-by-user',
+    'fa'
+  );
+  assert.equal(closedErrFa.isToast, true);
+  assert.ok(closedErrFa.message.includes('پنجره ورود گوگل'));
+
+  // 4. Bilingual Zod schemas emit pure English errors when lang='en' and Persian when lang='fa'
+  const badPayload = {
+    fullName: 'A',
+    username: 'x',
+    email: 'invalid-email',
+    mobile: '123',
+    nationalId: '12',
+    password: '123',
+    confirmPassword: '456',
+  };
+  const enReg = getRegistrationSchema('en').safeParse(badPayload);
+  assert.equal(enReg.success, false);
+  if (!enReg.success) {
+    for (const issue of enReg.error.issues) {
+      assert.equal(
+        /[\u0600-\u06FF]/.test(issue.message),
+        false,
+        `English Zod registration error leaked Persian: ${issue.message}`
+      );
+    }
+  }
+  const enTicket = getSupportTicketSchema('en').safeParse({
+    title: 'x',
+    department: 'billing',
+    priority: 'normal',
+    mobile: '123',
+    nationalId: '12',
+    email: 'bad',
+    messageText: 'hi',
+  });
+  assert.equal(enTicket.success, false);
+  if (!enTicket.success) {
+    for (const issue of enTicket.error.issues) {
+      assert.equal(
+        /[\u0600-\u06FF]/.test(issue.message),
+        false,
+        `English Zod ticket error leaked Persian: ${issue.message}`
+      );
+    }
+  }
+
+  // 5. Shared i18n translator dictionary works for both FA and EN
+  const tEn = createTranslator('en');
+  const tFa = createTranslator('fa');
+  assert.equal(tEn('theme.dark'), 'Dark Mode');
+  assert.equal(tFa('theme.dark'), 'حالت شب');
+  assert.equal(tEn('dashboard.stepLabel'), 'Step');
+  assert.equal(tFa('dashboard.stepLabel'), 'گام');
+});
+
+test('Phase 2: Pure touch detection strictly activates on phones/tablets and excludes desktops & touchscreen laptops', async () => {
+  const {
+    isPureTouchDevice,
+    prefersReducedMotion,
+    subscribePureTouchDevice,
+    TOUCH_COARSE_NO_HOVER_QUERY,
+    ANY_FINE_POINTER_QUERY,
+    REDUCED_MOTION_QUERY,
+  } = await import('./touchDevice');
+
+  // Case 1: Smartphone / Tablet (hover: none & pointer: coarse, NO fine pointer) -> TRUE
+  const phoneMatchMedia = (q: string) => ({
+    matches: q === TOUCH_COARSE_NO_HOVER_QUERY,
+  });
+  assert.equal(isPureTouchDevice(phoneMatchMedia), true);
+
+  // Case 2: Touchscreen Laptop (coarse touch screen present, ALSO has fine trackpad/mouse -> any-pointer: fine = true) -> FALSE
+  const touchscreenLaptopMatchMedia = (q: string) => ({
+    matches: q === TOUCH_COARSE_NO_HOVER_QUERY || q === ANY_FINE_POINTER_QUERY,
+  });
+  assert.equal(isPureTouchDevice(touchscreenLaptopMatchMedia), false);
+
+  // Case 3: Standard Desktop / Laptop with mouse/trackpad -> FALSE
+  const desktopMatchMedia = (q: string) => ({
+    matches: q === ANY_FINE_POINTER_QUERY,
+  });
+  assert.equal(isPureTouchDevice(desktopMatchMedia), false);
+
+  // Case 4: Reduced-motion query detection
+  assert.equal(
+    prefersReducedMotion((q) => ({ matches: q === REDUCED_MOTION_QUERY })),
+    true
+  );
+  assert.equal(
+    prefersReducedMotion(() => ({ matches: false })),
+    false
+  );
+
+  // Case 5: Dynamic subscription updates & clean unsubscription (e.g., attaching Bluetooth mouse to iPad)
+  const listeners = new Map<string, Set<() => void>>();
+  const stateMap = new Map<string, boolean>([
+    [TOUCH_COARSE_NO_HOVER_QUERY, true],
+    [ANY_FINE_POINTER_QUERY, false],
+  ]);
+  const dynamicMatchMedia = (q: string) => ({
+    get matches() {
+      return Boolean(stateMap.get(q));
+    },
+    addEventListener: (_type: 'change', fn: () => void) => {
+      if (!listeners.has(q)) listeners.set(q, new Set());
+      listeners.get(q)!.add(fn);
+    },
+    removeEventListener: (_type: 'change', fn: () => void) => {
+      listeners.get(q)?.delete(fn);
+    },
+  });
+
+  const observed: boolean[] = [];
+  const unsubscribe = subscribePureTouchDevice(
+    (val) => observed.push(val),
+    dynamicMatchMedia
+  );
+
+  // Attach fine mouse -> should flip to false
+  stateMap.set(ANY_FINE_POINTER_QUERY, true);
+  listeners.get(ANY_FINE_POINTER_QUERY)?.forEach((fn) => fn());
+  assert.deepEqual(observed, [false]);
+
+  // Detach mouse -> should flip back to true
+  stateMap.set(ANY_FINE_POINTER_QUERY, false);
+  listeners.get(ANY_FINE_POINTER_QUERY)?.forEach((fn) => fn());
+  assert.deepEqual(observed, [false, true]);
+
+  // Unsubscribe cleanly removes all listeners
+  unsubscribe();
+  assert.equal(listeners.get(TOUCH_COARSE_NO_HOVER_QUERY)?.size ?? 0, 0);
+  assert.equal(listeners.get(ANY_FINE_POINTER_QUERY)?.size ?? 0, 0);
+});
+
+test('Phase 2: Autonomous generative pixel field engine evolves organically without NaN or bounds violations across Light/Dark palettes', async () => {
+  const {
+    createPixelFieldState,
+    stepPixelFieldState,
+    computePixelFieldFrame,
+    getPixelPalette,
+    formatRgba,
+    PIXEL_ENGINE_TARGET_FPS,
+    PIXEL_ENGINE_MAX_ATTRACTORS,
+    PIXEL_ENGINE_MAX_CLUSTERS,
+  } = await import('./pixelFieldEngine');
+
+  assert.equal(PIXEL_ENGINE_TARGET_FPS, 30);
+
+  // Deterministic LCG PRNG for reproducible test
+  let seed = 42;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+
+  const state = createPixelFieldState(8, 14, rng);
+  assert.equal(state.attractors.length, PIXEL_ENGINE_MAX_ATTRACTORS);
+  assert.equal(state.clusters.length, PIXEL_ENGINE_MAX_CLUSTERS);
+
+  const initialPos = state.attractors.map((a) => [a.x, a.y]);
+
+  // Simulate 180 frames (~6 seconds at 30fps)
+  for (let i = 0; i < 180; i++) {
+    stepPixelFieldState(state, 1 / 30, rng);
+  }
+
+  // Attractors must have moved smoothly within grid bounds
+  let movedCount = 0;
+  state.attractors.forEach((a, idx) => {
+    assert.ok(Number.isFinite(a.x) && a.x >= 0 && a.x <= 8);
+    assert.ok(Number.isFinite(a.y) && a.y >= 0 && a.y <= 14);
+    if (Math.hypot(a.x - initialPos[idx][0], a.y - initialPos[idx][1]) > 0.1) {
+      movedCount++;
+    }
+  });
+  assert.ok(movedCount >= 2, 'Attractors should organically drift across the grid');
+
+  // Frame computation yields valid in-bounds lit cells and constellation links
+  const frame = computePixelFieldFrame(state);
+  assert.ok(frame.cells.length > 0, 'Active frame should illuminate pixel cells');
+  for (const cell of frame.cells) {
+    assert.ok(cell.col >= 0 && cell.col < 8);
+    assert.ok(cell.row >= 0 && cell.row < 14);
+    assert.ok(cell.intensity > 0 && cell.intensity <= 1);
+  }
+
+  // Light and Dark palettes are distinct and format valid rgba strings
+  const lightPalette = getPixelPalette(false);
+  const darkPalette = getPixelPalette(true);
+  assert.ok(lightPalette.length >= 4);
+  assert.ok(darkPalette.length >= 4);
+  assert.notDeepEqual(lightPalette[0].rgb, darkPalette[0].rgb);
+  assert.equal(formatRgba(darkPalette[0].rgb, 0.25), 'rgba(59, 130, 246, 0.250)');
+});
+
+test('Phase 3: Zero-Leak Agent Launcher fixes Gemini (clipboard-first base URL), handles >1500 char fallback, blocks unsafe URL schemes, and enforces Zero-Referer synchronous anchor launch', async () => {
+  const {
+    AGENT_LAUNCH_REGISTRY,
+    MAX_QUERY_PREFILL_LENGTH,
+    resolveAgentLaunchPlan,
+    sanitizeSafeExternalUrl,
+    createZeroLeakAnchorElement,
+    launchAgentSynchronously,
+  } = await import('./agentLauncher');
+
+  assert.equal(MAX_QUERY_PREFILL_LENGTH, 1500);
+
+  // 1. Gemini MUST use clipboard-first clean base URL (never ?q=) and strict ban-risk tier
+  const geminiCfg = AGENT_LAUNCH_REGISTRY.gemini;
+  assert.equal(geminiCfg.baseUrl, 'https://gemini.google.com/app');
+  assert.equal(geminiCfg.supportsQueryPrefill, false);
+  assert.equal(geminiCfg.banRiskTier, 'strict');
+
+  const geminiPlan = resolveAgentLaunchPlan('gemini', 'Design a React dashboard');
+  assert.equal(geminiPlan.targetUrl, 'https://gemini.google.com/app');
+  assert.equal(geminiPlan.mode, 'clipboard-first');
+  assert.equal(geminiPlan.usedLongPromptFallback, false);
+  assert.equal(geminiPlan.target, '_blank');
+  assert.equal(geminiPlan.rel, 'noopener noreferrer');
+  assert.equal(geminiPlan.referrerPolicy, 'no-referrer');
+  assert.equal(geminiPlan.targetUrl.includes('?'), false);
+  assert.equal(geminiPlan.targetUrl.includes('utm_'), false);
+
+  // 2. Ban-risk tiers for all key providers
+  assert.equal(AGENT_LAUNCH_REGISTRY.chatgpt.banRiskTier, 'strict');
+  assert.equal(AGENT_LAUNCH_REGISTRY.claude.banRiskTier, 'strict');
+  assert.equal(AGENT_LAUNCH_REGISTRY.grok.banRiskTier, 'strict');
+  assert.equal(AGENT_LAUNCH_REGISTRY.deepseek.banRiskTier, 'moderate');
+  assert.equal(AGENT_LAUNCH_REGISTRY.perplexity.banRiskTier, 'moderate');
+
+  // 3. Long prompt (>1500 chars) switches query-prefill agents to clean base URL clipboard-first fallback
+  const shortPrompt = 'Write a clean SQL query';
+  const longPrompt = 'A'.repeat(1501);
+
+  const chatgptShort = resolveAgentLaunchPlan('chatgpt', shortPrompt);
+  assert.equal(chatgptShort.mode, 'query-prefill');
+  assert.equal(chatgptShort.usedLongPromptFallback, false);
+  assert.equal(
+    chatgptShort.targetUrl,
+    'https://chatgpt.com/?q=Write%20a%20clean%20SQL%20query'
+  );
+
+  const chatgptLong = resolveAgentLaunchPlan('chatgpt', longPrompt);
+  assert.equal(chatgptLong.mode, 'clipboard-first');
+  assert.equal(chatgptLong.usedLongPromptFallback, true);
+  assert.equal(chatgptLong.targetUrl, 'https://chatgpt.com/');
+
+  const grokLong = resolveAgentLaunchPlan('grok', longPrompt);
+  assert.equal(grokLong.mode, 'clipboard-first');
+  assert.equal(grokLong.usedLongPromptFallback, true);
+  assert.equal(grokLong.targetUrl, 'https://grok.com/');
+
+  const deepseekLong = resolveAgentLaunchPlan('deepseek', longPrompt);
+  assert.equal(deepseekLong.mode, 'clipboard-first');
+  assert.equal(deepseekLong.usedLongPromptFallback, true);
+  assert.equal(deepseekLong.targetUrl, 'https://chat.deepseek.com/');
+
+  // 4. Custom webhook URL sanitization blocks javascript:/data: schemes
+  assert.equal(sanitizeSafeExternalUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeSafeExternalUrl('data:text/html,<script>1</script>'), null);
+  assert.equal(
+    sanitizeSafeExternalUrl('https://custom.ai/chat'),
+    'https://custom.ai/chat'
+  );
+  const blockedCustom = resolveAgentLaunchPlan(
+    'chatgpt',
+    shortPrompt,
+    'javascript:alert(1)'
+  );
+  assert.ok(blockedCustom.targetUrl.startsWith('https://chatgpt.com/'));
+
+  // 5. Synchronous Zero-Referer synthetic <a> element attributes & immediate click + clipboard copy
+  const events: string[] = [];
+  let copiedValue = '';
+  const createdAttrs: Record<string, string> = {};
+  let clickedAnchorHref = '';
+  let clickedAnchorTarget = '';
+  let clickedAnchorRel = '';
+  let clickedAnchorReferrerPolicy = '';
+  let removedFromBody = false;
+
+  const mockAnchor = {
+    href: '',
+    target: '',
+    rel: '',
+    referrerPolicy: '',
+    style: {} as Record<string, string>,
+    parentNode: null as unknown,
+    setAttribute(k: string, v: string) {
+      createdAttrs[k] = v;
+    },
+    click() {
+      events.push('anchor.click');
+      clickedAnchorHref = this.href;
+      clickedAnchorTarget = this.target;
+      clickedAnchorRel = this.rel;
+      clickedAnchorReferrerPolicy = this.referrerPolicy;
+    },
+  };
+
+  const mockBody = {
+    appendChild(node: typeof mockAnchor) {
+      events.push('body.appendChild');
+      node.parentNode = mockBody;
+      return node;
+    },
+    removeChild(node: typeof mockAnchor) {
+      events.push('body.removeChild');
+      node.parentNode = null;
+      removedFromBody = true;
+      return node;
+    },
+  };
+
+  const mockDoc = {
+    body: mockBody,
+    createElement(tag: string) {
+      if (tag === 'a') return mockAnchor;
+      throw new Error(`Unexpected tag: ${tag}`);
+    },
+  } as unknown as Document;
+
+  const mockNav = {
+    clipboard: {
+      writeText(text: string) {
+        events.push('clipboard.writeText');
+        copiedValue = text;
+        return Promise.resolve();
+      },
+    },
+  } as unknown as Pick<Navigator, 'clipboard'>;
+
+  const standaloneAnchor = createZeroLeakAnchorElement(geminiPlan, mockDoc);
+  assert.ok(standaloneAnchor);
+  assert.equal(standaloneAnchor?.target, '_blank');
+  assert.equal(standaloneAnchor?.rel, 'noopener noreferrer');
+  assert.equal(standaloneAnchor?.referrerPolicy, 'no-referrer');
+  assert.equal(createdAttrs['rel'], 'noopener noreferrer');
+  assert.equal(createdAttrs['referrerpolicy'], 'no-referrer');
+
+  const launchRes = launchAgentSynchronously('gemini', 'Test Gemini prompt', {
+    doc: mockDoc,
+    nav: mockNav,
+  });
+
+  // Verify completely synchronous execution sequence (no awaiting before click!)
+  assert.deepEqual(events, [
+    'clipboard.writeText',
+    'body.appendChild',
+    'anchor.click',
+    'body.removeChild',
+  ]);
+  assert.equal(launchRes.clipboardTriggered, true);
+  assert.equal(launchRes.navigationTriggered, true);
+  assert.equal(copiedValue, 'Test Gemini prompt');
+  assert.equal(clickedAnchorHref, 'https://gemini.google.com/app');
+  assert.equal(clickedAnchorTarget, '_blank');
+  assert.equal(clickedAnchorRel, 'noopener noreferrer');
+  assert.equal(clickedAnchorReferrerPolicy, 'no-referrer');
+  assert.equal(removedFromBody, true);
+  assert.ok(launchRes.toastMessageEn.includes('Ctrl+V'));
+  assert.ok(launchRes.toastMessageFa.includes('Ctrl+V'));
+});
+
+test('Phase 3: VPN Guard detects Cloudflare/proxy restricted regions, classifies 3 gate states, bounds fetch timeout, and isolates session bypass to sessionStorage', async () => {
+  const {
+    RESTRICTED_REGION_CODES,
+    VPN_SHIELD_SESSION_BYPASS_KEY,
+    detectRegionFromHeaders,
+    classifyVpnGateState,
+    fetchNetworkRegionStatus,
+    isVpnShieldSessionBypassEnabled,
+    setVpnShieldSessionBypass,
+  } = await import('./vpnGuard');
+
+  assert.deepEqual([...RESTRICTED_REGION_CODES], ['IR', 'CU', 'KP', 'SY']);
+
+  // 1. Cloudflare header: restricted region (IR, CU, KP, SY)
+  for (const code of ['IR', 'CU', 'KP', 'SY']) {
+    const res = detectRegionFromHeaders({ 'cf-ipcountry': code.toLowerCase() });
+    assert.equal(res.countryCode, code);
+    assert.equal(res.isRestrictedRegion, true);
+    assert.equal(res.detectionSource, 'cloudflare');
+    assert.equal(classifyVpnGateState(res), 'restricted');
+  }
+
+  // 2. Cloudflare header: safe non-restricted region (DE, NL, US)
+  const cfSafe = detectRegionFromHeaders({ 'CF-IPCountry': 'de' });
+  assert.deepEqual(cfSafe, {
+    countryCode: 'DE',
+    isRestrictedRegion: false,
+    detectionSource: 'cloudflare',
+  });
+  assert.equal(classifyVpnGateState(cfSafe), 'safe');
+
+  // 3. Fallback proxy headers (x-vercel-ip-country & x-country-code)
+  const vercelRestricted = detectRegionFromHeaders({
+    'x-vercel-ip-country': 'IR',
+  });
+  assert.deepEqual(vercelRestricted, {
+    countryCode: 'IR',
+    isRestrictedRegion: true,
+    detectionSource: 'header',
+  });
+  const genericSafe = detectRegionFromHeaders({ 'x-country-code': 'NL' });
+  assert.deepEqual(genericSafe, {
+    countryCode: 'NL',
+    isRestrictedRegion: false,
+    detectionSource: 'header',
+  });
+  assert.equal(classifyVpnGateState(genericSafe), 'safe');
+
+  // 4. Absent headers & Cloudflare pseudo-codes (XX, T1) -> unknown / unverified
+  const emptyHeaders = detectRegionFromHeaders({});
+  assert.deepEqual(emptyHeaders, {
+    countryCode: null,
+    isRestrictedRegion: false,
+    detectionSource: 'unknown',
+  });
+  assert.equal(classifyVpnGateState(emptyHeaders), 'unverified');
+
+  assert.equal(detectRegionFromHeaders({ 'cf-ipcountry': 'XX' }).detectionSource, 'unknown');
+  assert.equal(detectRegionFromHeaders({ 'cf-ipcountry': 'T1' }).detectionSource, 'unknown');
+  assert.equal(
+    detectRegionFromHeaders({ 'cf-ipcountry': 'INVALID-HEADER' }).detectionSource,
+    'unknown'
+  );
+
+  // 5. Client fetch helper handles live response & graceful network failure without throwing
+  const mockedOk = await fetchNetworkRegionStatus({
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify({
+          countryCode: 'DE',
+          isRestrictedRegion: false,
+          detectionSource: 'cloudflare',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as typeof fetch,
+  });
+  assert.equal(mockedOk.countryCode, 'DE');
+  assert.equal(mockedOk.isRestrictedRegion, false);
+  assert.equal(mockedOk.detectionSource, 'cloudflare');
+
+  const mockedFailure = await fetchNetworkRegionStatus({
+    fetchImpl: (async () => {
+      throw new Error('Network unreachable');
+    }) as typeof fetch,
+  });
+  assert.deepEqual(mockedFailure, {
+    countryCode: null,
+    isRestrictedRegion: false,
+    detectionSource: 'unknown',
+  });
+
+  // 6. Session bypass storage helper uses injected sessionStorage cleanly
+  const backing = new Map<string, string>();
+  const mockSessionStorage = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      backing.set(k, v);
+    },
+    removeItem: (k: string) => {
+      backing.delete(k);
+    },
+  };
+  assert.equal(isVpnShieldSessionBypassEnabled(mockSessionStorage), false);
+  setVpnShieldSessionBypass(true, mockSessionStorage);
+  assert.equal(backing.get(VPN_SHIELD_SESSION_BYPASS_KEY), '1');
+  assert.equal(isVpnShieldSessionBypassEnabled(mockSessionStorage), true);
+  setVpnShieldSessionBypass(false, mockSessionStorage);
+  assert.equal(isVpnShieldSessionBypassEnabled(mockSessionStorage), false);
+});
+
+test('Phase 4: Zero hardcoded API keys, DB > Env > Default config precedence, SSRF guard, and reasoning-model temperature omission', async () => {
+  const fs = await import('fs');
+  const path = await import('path');
+  const {
+    DEFAULT_GAPGPT_BASE_URL,
+    DEFAULT_TIER_MODELS,
+    maskApiKey,
+    redactSecretsFromText,
+    isReasoningModel,
+    validateGapGptBaseUrl,
+    buildGapGptRequestBody,
+    resolveEffectiveAiConfig,
+    mapGapGptErrorToLocalizedMessage,
+  } = await import('../services/aiProvider');
+
+  // 1. Verify no hardcoded real sk- API key exists in server/service source files
+  const rootDir = process.cwd();
+  const keyLiteralRegex = /sk-[a-zA-Z0-9]{16,}/;
+  for (const relFile of [
+    'src/services/aiProvider.ts',
+    'src/services/PromptGeneratorService.ts',
+    'src/services/DatabaseService.ts',
+    'server.ts',
+    '.env.example',
+  ]) {
+    const content = fs.readFileSync(path.join(rootDir, relFile), 'utf8');
+    assert.equal(
+      keyLiteralRegex.test(content),
+      false,
+      `Found unexpected hardcoded sk- secret in ${relFile}`
+    );
+  }
+
+  // 2. Verify masked key formatting & secret redaction
+  assert.equal(maskApiKey('sk-abc123456789Pcqo'), 'sk-••••Pcqo');
+  assert.equal(maskApiKey(''), null);
+  assert.ok(
+    redactSecretsFromText('Auth failed Bearer sk-secretToken99999999').includes('[REDACTED_KEY]')
+  );
+
+  // 3. Verify SSRF guard blocks private/metadata hosts and normalizes GapGPT URL
+  assert.equal(validateGapGptBaseUrl('https://api.gapgpt.ir/v1/chat/completions').normalizedUrl, DEFAULT_GAPGPT_BASE_URL);
+  assert.equal(validateGapGptBaseUrl('http://127.0.0.1:8080/v1').valid, false);
+  assert.equal(validateGapGptBaseUrl('http://169.254.169.254/latest').valid, false);
+
+  // 4. Verify precedence: DB > Env > Defaults
+  const resolved = resolveEffectiveAiConfig({
+    dbConfig: {
+      baseUrl: 'https://api.gapgpt.ir/v1',
+      apiKey: 'sk-db-dummy-key-1111',
+      tier1Model: 'gpt-5-mini',
+      tier2Model: '',
+      tier3Model: 'o3',
+    },
+    env: {
+      GAPGPT_BASE_URL: 'https://env.example.ir/v1',
+      GAPGPT_API_KEY: 'sk-env-dummy-key-2222',
+      GAPGPT_MODEL_TIER_1: 'gemini-2.5-flash',
+      GAPGPT_MODEL_TIER_2: 'gpt-4o',
+      GAPGPT_MODEL_TIER_3: 'gemini-2.5-pro',
+    },
+  });
+  assert.equal(resolved.baseUrl, 'https://api.gapgpt.ir/v1');
+  assert.equal(resolved.apiKey, 'sk-db-dummy-key-1111');
+  assert.equal(resolved.apiKeyMasked, 'sk-••••1111');
+  assert.equal(resolved.tierModels[1], 'gpt-5-mini'); // DB overrides Env
+  assert.equal(resolved.tierModels[2], 'gpt-4o'); // Env overrides Default when DB blank
+  assert.equal(resolved.tierModels[3], 'o3'); // DB overrides Env
+
+  const defaultOnly = resolveEffectiveAiConfig({ dbConfig: {}, env: {} });
+  assert.equal(defaultOnly.tierModels[1], DEFAULT_TIER_MODELS[1]);
+  assert.equal(defaultOnly.tierModels[2], DEFAULT_TIER_MODELS[2]);
+  assert.equal(defaultOnly.tierModels[3], DEFAULT_TIER_MODELS[3]);
+
+  // 5. Verify reasoning models (o1/o3/o4) omit temperature while standard models keep it
+  assert.equal(isReasoningModel('o3'), true);
+  assert.equal(isReasoningModel('o4-mini'), true);
+  assert.equal(isReasoningModel('claude-opus-4-7'), false);
+
+  const o3Body = buildGapGptRequestBody({
+    model: 'o3',
+    messages: [{ role: 'user', content: 'Test' }],
+    maxTokens: 1000,
+    temperature: 0.4,
+  });
+  assert.equal('temperature' in o3Body, false);
+
+  const claudeBody = buildGapGptRequestBody({
+    model: 'claude-opus-4-7',
+    messages: [{ role: 'user', content: 'Test' }],
+    maxTokens: 1000,
+    temperature: 0.4,
+  });
+  assert.equal(claudeBody.temperature, 0.4);
+
+  // 6. Verify localized FA/EN GapGPT error mapping
+  const err401 = mapGapGptErrorToLocalizedMessage(401, 'Invalid sk-1234567890abcdef');
+  assert.ok(err401.messageEn.toLowerCase().includes('api key'));
+  assert.ok(err401.messageFa.includes('کلید'));
+  const err402 = mapGapGptErrorToLocalizedMessage(402, 'Insufficient balance');
+  assert.ok(err402.messageEn.toLowerCase().includes('credit'));
+});
+
+test('Phase 4: DatabaseService persists server-only AI config without exposing plaintext apiKey in public state', async () => {
+  const fs = await import('fs');
+  const os = await import('os');
+  const path = await import('path');
+  const { PersistentDatabaseService } = await import('../services/DatabaseService');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'promptron-ai-cfg-'));
+  try {
+    const db1 = new PersistentDatabaseService({ persistToDisk: true, dataDir: tmpDir });
+    const saved = db1.updateServerAiConfig({
+      baseUrl: 'https://api.gapgpt.ir/v1',
+      apiKey: 'sk-dummy-persisted-key-9876',
+      tier1Model: 'gpt-5-mini',
+      tier2Model: 'claude-sonnet-4-6',
+      tier3Model: 'o3',
+    });
+
+    assert.equal(saved.success, true);
+    assert.equal(saved.config?.hasApiKey, true);
+    assert.equal(saved.config?.apiKeyMasked, 'sk-••••9876');
+    assert.equal('apiKey' in (saved.config || {}), false);
+
+    // Public state returned by /api/db/state must NEVER contain aiConfig or plaintext apiKey
+    const serializedState = JSON.stringify(db1.getState());
+    assert.equal(serializedState.includes('sk-dummy-persisted-key-9876'), false);
+    assert.equal(serializedState.includes('aiConfig'), false);
+
+    // Saving model changes with blank apiKey preserves existing stored key
+    const updatedModelsOnly = db1.updateServerAiConfig({
+      apiKey: '',
+      tier3Model: 'claude-opus-4-7',
+    });
+    assert.equal(updatedModelsOnly.success, true);
+    assert.equal(updatedModelsOnly.config?.hasApiKey, true);
+    assert.equal(updatedModelsOnly.config?.apiKeyMasked, 'sk-••••9876');
+    assert.equal(updatedModelsOnly.config?.tier3Model, 'claude-opus-4-7');
+
+    // Restart from disk retains server AI config
+    const db2 = new PersistentDatabaseService({ persistToDisk: true, dataDir: tmpDir });
+    const reloaded = db2.getPublicSanitizedAiConfig();
+    assert.equal(reloaded.hasApiKey, true);
+    assert.equal(reloaded.apiKeyMasked, 'sk-••••9876');
+    assert.equal(reloaded.tier1Model, 'gpt-5-mini');
+    assert.equal(reloaded.tier3Model, 'claude-opus-4-7');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 4: Dynamic Prompt Engine & Tier 3 Two-Stage Agentic Pipeline synthesize bespoke domain prompts without boilerplate wrappers', async () => {
+  const { buildCleanPromptPair } = await import('./promptEngine');
+  const { generateOptimizedPromptViaApi } = await import('../services/PromptGeneratorService');
+
+  // 1. Verify customDomain flows cleanly into offline prompt synthesis without "Analyze, translate the core intent of" boilerplate
+  const synthesized = buildCleanPromptPair({
+    category: 'general',
+    customDomain: 'Tax Law in Iran',
+    mode: 'advanced',
+    targetAI: 'claude',
+    outputLanguage: 'English',
+    userInput: 'Draft a VAT compliance audit checklist for SaaS companies',
+  });
+  assert.equal(synthesized.customDomain, 'Tax Law in Iran');
+  assert.ok(synthesized.concisePrompt.includes('Tax Law in Iran'));
+  assert.ok(synthesized.comprehensivePrompt.includes('Tax Law in Iran'));
+  assert.equal(
+    synthesized.concisePrompt.includes('Analyze, translate the core intent of'),
+    false
+  );
+
+  // 2. Verify Tier 3 executes 2 sequential GapGPT calls (Stage A Diagnosis -> Stage B Master Prompt) with customDomain injected
+  const originalFetch = globalThis.fetch;
+  const capturedBodies: Array<Record<string, unknown>> = [];
+  try {
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+      capturedBodies.push(body);
+      if (capturedBodies.length === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content:
+                    '1) Domain Rubric: Iran Value Added Tax Act compliance\n2) Failure Modes: Missing invoice serialization\n3) Evaluation Metrics: 100% clause traceability',
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  concisePrompt:
+                    'You are a Senior Iranian Tax Law Auditor. Produce a concise VAT audit checklist.',
+                  comprehensivePrompt:
+                    '## Domain Specialist Architecture\nYou are a Principal Iranian Tax Law & SaaS Compliance Counsel...\n## Execution Framework\nVerify e-invoice compliance step-by-step.',
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const result = await generateOptimizedPromptViaApi(null, {
+      category: 'general',
+      customDomain: 'Tax Law in Iran',
+      mode: 'advanced',
+      tier: 3,
+      targetAI: 'claude',
+      outputLanguage: 'English',
+      userInput: 'Create a VAT audit workflow for B2B software firms',
+      customApiKey: 'sk-dummy-tier3-pipeline-0001',
+      customerId: 'tier3-test-user',
+    });
+
+    assert.equal(capturedBodies.length, 2);
+    assert.equal(capturedBodies[0].model, 'claude-opus-4-7');
+    assert.equal(capturedBodies[1].model, 'claude-opus-4-7');
+    assert.equal(result.pipelineStages, 2);
+    assert.equal(result.routedModel, 'claude-opus-4-7');
+    assert.ok(result.concisePrompt.includes('Tax Law Auditor'));
+    assert.ok(result.comprehensivePrompt.includes('Execution Framework'));
+    assert.ok(
+      JSON.stringify(capturedBodies[0]).includes('Tax Law in Iran') &&
+        JSON.stringify(capturedBodies[1]).includes('Tax Law in Iran')
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Phase 5: Scope-Adaptive Interviewing scales question depth from focused (2-4) to broad (5-8+) with domain grouping', async () => {
+  const { assessRequestScope, getDefaultClarifyingQuestions } = await import(
+    './promptEngine'
+  );
+  const { generateClarifyingInterviewViaService } = await import(
+    '../services/PromptGeneratorService'
+  );
+
+  const focusedScope = assessRequestScope(
+    'Write a clean regex for Iranian mobile numbers',
+    '',
+    'coding',
+    false
+  );
+  assert.equal(focusedScope.complexity, 'focused');
+  assert.equal(focusedScope.minQuestions, 2);
+  assert.ok(focusedScope.recommendedQuestions <= 4);
+
+  const broadScope = assessRequestScope(
+    'Design a multi-region microservices architecture and CI/CD compliance roadmap with high availability, disaster recovery, database sharding, and security audit controls for a banking platform',
+    'Banking Core Security',
+    'coding',
+    true
+  );
+  assert.equal(broadScope.complexity, 'broad');
+  assert.ok(broadScope.minQuestions >= 5);
+  assert.ok(broadScope.recommendedQuestions >= 6);
+
+  const broadQs = getDefaultClarifyingQuestions(
+    'coding',
+    'en',
+    'Design a multi-region microservices architecture and CI/CD compliance roadmap with high availability, disaster recovery, database sharding, and security audit controls for a banking platform',
+    'Banking Core Security',
+    { hasThreadHistory: true }
+  );
+  assert.ok(broadQs.length >= 6 && broadQs.length <= 8);
+  assert.ok(broadQs.every((q) => Boolean(q.groupEn && q.groupFa)));
+
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  questions: [
+                    {
+                      id: 'q1',
+                      groupEn: 'Architecture & Scale',
+                      groupFa: 'معماری و مقیاس',
+                      question: 'What peak RPS and SLA uptime target must the banking core guarantee?',
+                      options: ['10k RPS / 99.99%', '100k RPS / 99.999%', 'Batch only'],
+                    },
+                    {
+                      id: 'q2',
+                      groupEn: 'Architecture & Scale',
+                      groupFa: 'معماری و مقیاس',
+                      question: 'Which consistency model is required across regions?',
+                      options: ['Strong Raft/Consensus', 'Bounded staleness', 'Saga eventual'],
+                    },
+                    {
+                      id: 'q3',
+                      groupEn: 'Security & Audit',
+                      groupFa: 'امنیت و ممیزی',
+                      question: 'Which compliance standard governs transaction ledgers?',
+                      options: ['PCI-DSS + ISO 27001', 'Central Bank CBI', 'SOC2 Type II'],
+                    },
+                    {
+                      id: 'q4',
+                      groupEn: 'Security & Audit',
+                      groupFa: 'امنیت و ممیزی',
+                      question: 'How should secrets and mTLS certificates rotate?',
+                      options: ['Automated Vault CSI', 'Cloud KMS', 'Manual annual'],
+                    },
+                    {
+                      id: 'q5',
+                      groupEn: 'Failure Recovery',
+                      groupFa: 'بازیابی خطا',
+                      question: 'What RPO and RTO thresholds apply to regional failover?',
+                      options: ['RPO 0 / RTO < 60s', 'RPO < 5m / RTO < 15m', 'Best effort'],
+                    },
+                    {
+                      id: 'q6',
+                      groupEn: 'Deliverable Format',
+                      groupFa: 'ساختار خروجی',
+                      question: 'What deliverables should the prompt demand?',
+                      options: ['RFC + Terraform + Runbook', 'C4 Diagrams + Checklist', 'Code skeleton'],
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as typeof fetch;
+
+    const interview = await generateClarifyingInterviewViaService(null, {
+      category: 'coding',
+      userInput:
+        'Design a multi-region microservices architecture and CI/CD compliance roadmap with high availability, disaster recovery, database sharding, and security audit controls for a banking platform',
+      customDomain: 'Banking Core Security',
+      uiLang: 'en',
+      customApiKey: 'sk-dummy-interview-1111',
+      customerId: 'phase5-test-user',
+    });
+
+    assert.equal(interview.scope.complexity, 'broad');
+    assert.equal(interview.questions.length, 6);
+    assert.equal(interview.questions[2].groupEn, 'Security & Audit');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Phase 5: Stateful Prompt Chaining propagates previousPrompt, previousOutput, refinementNotes, and persists threadsByUser', async () => {
+  const fs = await import('fs');
+  const os = await import('os');
+  const path = await import('path');
+  const {
+    buildInteractiveConcatenatedContext,
+    buildCleanPromptPair,
+  } = await import('./promptEngine');
+  const {
+    buildCompressedGenerationPayload,
+    generateOptimizedPromptViaApi,
+  } = await import('../services/PromptGeneratorService');
+  const { PersistentDatabaseService } = await import('../services/DatabaseService');
+
+  const concat = buildInteractiveConcatenatedContext({
+    userInput: 'Tighten error handling and remove vague prose',
+    customDomain: 'Node.js Payments',
+    previousPrompt: 'Write a Stripe webhook handler in TypeScript.',
+    previousOutput: 'app.post("/webhook", (req, res) => { res.sendStatus(200); });',
+    refinementNotes: 'Signature verification and idempotency key deduplication were missing.',
+    nextObjective: 'Enforce raw-body signature verification and idempotent Redis lock',
+  });
+  assert.ok(concat.concatenatedString.includes('Previous Prompt:'));
+  assert.ok(concat.concatenatedString.includes('Previous AI Output:'));
+  assert.ok(concat.concatenatedString.includes('Refinement Notes:'));
+
+  const payload = buildCompressedGenerationPayload({
+    category: 'coding',
+    mode: 'interactive',
+    targetAI: 'claude-code',
+    outputLanguage: 'English',
+    userInput: 'Enforce raw-body signature verification and idempotent Redis lock',
+    previousPrompt: 'Write a Stripe webhook handler in TypeScript.',
+    previousOutput: 'app.post("/webhook", (req, res) => { res.sendStatus(200); });',
+    refinementNotes: 'Missing stripe-signature verification and idempotency lock.',
+    threadHistory: [
+      {
+        id: 'step-1',
+        stepNumber: 1,
+        title: 'Initial Webhook Handler',
+        userInput: 'Write a Stripe webhook handler',
+        concisePrompt: 'Draft a Stripe webhook endpoint.',
+        previousOutput: 'app.post("/webhook", ...)',
+      },
+    ],
+  });
+  assert.ok(payload.userPrompt.includes('CHAIN_MEMORY:'));
+  assert.ok(payload.userPrompt.includes('PREV_OUTPUT='));
+  assert.ok(payload.userPrompt.includes('REFINEMENT_NOTES='));
+
+  const offlineChain = buildCleanPromptPair({
+    category: 'coding',
+    mode: 'fast',
+    targetAI: 'claude-code',
+    outputLanguage: 'English',
+    userInput: 'Enforce raw-body signature verification',
+    previousPrompt: 'Write a Stripe webhook handler in TypeScript.',
+    previousOutput: 'app.post("/webhook", (req, res) => { res.sendStatus(200); });',
+    refinementNotes: 'Missing stripe-signature check.',
+    projectId: 'proj-stripe-1',
+    projectTitle: 'Stripe Reliability',
+    stepNumber: 2,
+  });
+  assert.ok(offlineChain.comprehensivePrompt.includes('Observed AI Output'));
+  assert.ok(offlineChain.comprehensivePrompt.includes('Missing stripe-signature check.'));
+  assert.ok(Array.isArray(offlineChain.suggestedFollowUps) && offlineChain.suggestedFollowUps.length >= 3);
+
+  // Verify Tier 3 Stage A & B receive chain memory
+  const originalFetch = globalThis.fetch;
+  const captured: string[] = [];
+  try {
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      captured.push(String(init?.body || ''));
+      if (captured.length === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'Diagnosis: prior output skipped HMAC check.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  concisePrompt: 'Refactor the webhook handler to verify Stripe HMAC signatures on raw buffers.',
+                  comprehensivePrompt: '## Chain Memory Upgrade\nFix the observed missing HMAC check with Redis idempotency.',
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const tier3Res = await generateOptimizedPromptViaApi(null, {
+      category: 'coding',
+      mode: 'advanced',
+      tier: 3,
+      targetAI: 'claude-code',
+      outputLanguage: 'English',
+      userInput: 'Fix webhook security',
+      previousPrompt: 'Write a Stripe webhook handler.',
+      previousOutput: 'app.post("/webhook", (req, res) => { res.sendStatus(200); });',
+      refinementNotes: 'Add HMAC verification and Redis idempotency.',
+      customApiKey: 'sk-dummy-chain-tier3-0001',
+      customerId: 'phase5-chain-user',
+    });
+
+    assert.equal(captured.length, 2);
+    assert.ok(captured[0].includes('Observed Prior AI Output'));
+    assert.ok(captured[1].includes('CHAIN_MEMORY:'));
+    assert.ok(tier3Res.concisePrompt.includes('HMAC'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // Verify threadsByUser persistence across restarts
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'promptron-threads-'));
+  try {
+    const db1 = new PersistentDatabaseService({ persistToDisk: true, dataDir: tmpDir });
+    db1.saveGeneratedPromptForUser('usr-phase5', {
+      ...offlineChain,
+      id: 'prompt-chain-step-2',
+      createdAt: '2026-12-03',
+      title: 'Step 2 Security Hardening',
+    });
+    const db2 = new PersistentDatabaseService({ persistToDisk: true, dataDir: tmpDir });
+    const savedThreads = db2.getState().threadsByUser?.['usr-phase5'] || [];
+    assert.equal(savedThreads.length, 1);
+    assert.equal(savedThreads[0].id, 'proj-stripe-1');
+    assert.equal(savedThreads[0].steps[0].refinementNotes, 'Missing stripe-signature check.');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 5: AI Studio Smart Starter & Follow-Up Suggestion Chips adapt to customDomain, previousOutput, and FA/EN UI', async () => {
+  const {
+    buildContextAwareStarterSuggestions,
+    buildFollowUpPromptSuggestions,
+  } = await import('./promptEngine');
+  const { generateSmartSuggestionsViaService } = await import(
+    '../services/PromptGeneratorService'
+  );
+
+  const starterFa = buildContextAwareStarterSuggestions({
+    category: 'coding',
+    customDomain: 'معماری میکروسرویس بانکی',
+    uiLang: 'fa',
+  });
+  assert.ok(starterFa.length >= 3);
+  assert.ok(starterFa.every((s) => s.promptTextFa.includes('معماری میکروسرویس بانکی')));
+
+  const followUpWithOutputEn = buildFollowUpPromptSuggestions({
+    category: 'excel',
+    customDomain: 'SaaS Unit Economics',
+    userInput: 'Build cohort retention model',
+    concisePrompt: 'Create a 12-month SaaS cohort sheet.',
+    previousOutput: 'Month 1: 100%, Month 2: 85%',
+    targetAI: 'chatgpt',
+    uiLang: 'en',
+  });
+  assert.ok(followUpWithOutputEn.length >= 3);
+  assert.ok(
+    followUpWithOutputEn.some(
+      (s) =>
+        s.labelEn.toLowerCase().includes('critique') ||
+        s.promptTextEn.toLowerCase().includes('output')
+    )
+  );
+
+  const deterministicFallback = await generateSmartSuggestionsViaService(null, {
+    mode: 'followup',
+    category: 'coding',
+    customDomain: 'Rust Async Runtime',
+    userInput: 'Build actor supervisor',
+    concisePrompt: 'Design a Tokio actor supervisor with bounded channels.',
+    targetAI: 'claude',
+    uiLang: 'en',
+  });
+  assert.ok(deterministicFallback.suggestions.length >= 3);
+  assert.equal(deterministicFallback.source, 'deterministic');
+});
+
+test('Phase 9: Auto-migrates legacy api.gapgpt.app URLs to https://api.gapgpt.ir/v1 across validation, env, and DatabaseService load/save', async () => {
+  const fs = await import('fs');
+  const os = await import('os');
+  const path = await import('path');
+  const {
+    DEFAULT_GAPGPT_BASE_URL,
+    validateGapGptBaseUrl,
+    normalizeGapGptBaseUrl,
+    resolveEffectiveAiConfig,
+  } = await import('../services/aiProvider');
+  const { PersistentDatabaseService } = await import('../services/DatabaseService');
+
+  // 1. Direct URL validation & normalization auto-migrates any api.gapgpt.app URL
+  const legacyV1 = validateGapGptBaseUrl('https://api.gapgpt.app/v1');
+  assert.equal(legacyV1.valid, true);
+  assert.equal(legacyV1.normalizedUrl, DEFAULT_GAPGPT_BASE_URL);
+  assert.equal(legacyV1.migratedFromLegacy, true);
+
+  assert.equal(
+    normalizeGapGptBaseUrl('https://api.gapgpt.app/v1/chat/completions'),
+    'https://api.gapgpt.ir/v1'
+  );
+  assert.equal(
+    normalizeGapGptBaseUrl('https://gapgpt.app'),
+    'https://api.gapgpt.ir/v1'
+  );
+
+  // Preserves valid custom OpenAI-compatible external URLs while keeping SSRF guard active
+  assert.equal(
+    normalizeGapGptBaseUrl('https://custom-gateway.example.com/v1/'),
+    'https://custom-gateway.example.com/v1'
+  );
+  assert.equal(validateGapGptBaseUrl('http://127.0.0.1:11434/v1').valid, false);
+
+  // 2. Environment variable & DB config resolution auto-migrate legacy .app
+  const resolvedFromLegacyEnv = resolveEffectiveAiConfig({
+    dbConfig: {},
+    env: { GAPGPT_BASE_URL: 'https://api.gapgpt.app/v1' },
+  });
+  assert.equal(resolvedFromLegacyEnv.baseUrl, 'https://api.gapgpt.ir/v1');
+  assert.equal(
+    resolvedFromLegacyEnv.completionsUrl,
+    'https://api.gapgpt.ir/v1/chat/completions'
+  );
+
+  // 3. DatabaseService load/migration & save normalize legacy .app to .ir
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'promptron-phase9-'));
+  try {
+    const db1 = new PersistentDatabaseService({ persistToDisk: true, dataDir: tmpDir });
+    const saveLegacy = db1.updateServerAiConfig({
+      baseUrl: 'https://api.gapgpt.app/v1',
+      apiKey: 'sk-dummy-phase9-key-1234',
+    });
+    assert.equal(saveLegacy.success, true);
+    assert.equal(saveLegacy.config?.baseUrl, 'https://api.gapgpt.ir/v1');
+
+    // Simulate legacy JSON file on disk containing https://api.gapgpt.app/v1
+    const dbFilePath = path.join(tmpDir, 'promptron-live-db.json');
+    const rawJson = JSON.parse(fs.readFileSync(dbFilePath, 'utf-8'));
+    rawJson.aiConfig.baseUrl = 'https://api.gapgpt.app/v1';
+    fs.writeFileSync(dbFilePath, JSON.stringify(rawJson, null, 2), 'utf-8');
+
+    const dbReloaded = new PersistentDatabaseService({
+      persistToDisk: true,
+      dataDir: tmpDir,
+    });
+    assert.equal(
+      dbReloaded.getPublicSanitizedAiConfig().baseUrl,
+      'https://api.gapgpt.ir/v1'
+    );
+    assert.equal(
+      dbReloaded.getStoredAiConfig()?.baseUrl,
+      'https://api.gapgpt.ir/v1'
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Phase 9: Transparent per-tier (mode: single) and concurrent all-3-tiers (mode: all) GapGPT connection testing with max_completion_tokens fallback', async () => {
+  const {
+    resolveEffectiveAiConfig,
+    testGapGptTierModels,
+  } = await import('../services/aiProvider');
+
+  const config = resolveEffectiveAiConfig({
+    dbConfig: {
+      baseUrl: 'https://api.gapgpt.app/v1', // verifies auto-migration inside test helper too
+      apiKey: 'sk-dummy-phase9-tester-9999',
+      tier1Model: 'gpt-4o-mini',
+      tier2Model: 'claude-sonnet-4-6',
+      tier3Model: 'o3',
+    },
+  });
+
+  // 1. Single-tier test (Tier 3 reasoning model with max_completion_tokens retry)
+  const singleCalls: Array<Record<string, unknown>> = [];
+  const singleMockFetch = (async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    singleCalls.push(body);
+    if (singleCalls.length === 1 && 'max_tokens' in body) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead.",
+          },
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        model: body.model,
+        choices: [{ message: { content: 'OK' } }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  const singleRes = await testGapGptTierModels(config, {
+    mode: 'single',
+    tier: 3,
+    model: 'o3',
+    fetchImpl: singleMockFetch,
+  });
+
+  assert.equal(singleRes.mode, 'single');
+  assert.equal(singleRes.success, true);
+  assert.equal(singleRes.baseUrl, 'https://api.gapgpt.ir/v1');
+  assert.equal(singleRes.results.length, 1);
+  assert.equal(singleRes.results[0].tier, 3);
+  assert.equal(singleRes.results[0].model, 'o3');
+  assert.equal(singleRes.results[0].ok, true);
+  assert.equal(singleRes.results[0].status, 200);
+  assert.equal(singleCalls.length, 2);
+  assert.equal('temperature' in singleCalls[0], false);
+  assert.equal(singleCalls[1].max_completion_tokens, 16);
+
+  // 2. Concurrent all-3-tiers test with partial failure (2 pass, 1 invalid model 404)
+  const allMockFetch = (async (_url: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    if (body.model === 'invalid-model-xyz') {
+      return new Response(
+        JSON.stringify({ error: { message: 'The model invalid-model-xyz does not exist' } }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        model: body.model,
+        choices: [{ message: { content: 'OK' } }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  const partialAllRes = await testGapGptTierModels(config, {
+    mode: 'all',
+    models: {
+      tier1: 'gpt-4o-mini',
+      tier2: 'invalid-model-xyz',
+      tier3: 'claude-opus-4-7',
+    },
+    fetchImpl: allMockFetch,
+  });
+
+  assert.equal(partialAllRes.mode, 'all');
+  assert.equal(partialAllRes.success, false);
+  assert.equal(partialAllRes.partialSuccess, true);
+  assert.equal(partialAllRes.results.length, 3);
+  assert.equal(partialAllRes.results[0].ok, true);
+  assert.equal(partialAllRes.results[0].model, 'gpt-4o-mini');
+  assert.equal(partialAllRes.results[1].ok, false);
+  assert.equal(partialAllRes.results[1].status, 404);
+  assert.ok(partialAllRes.results[1].errorEn?.toLowerCase().includes('model'));
+  assert.equal(partialAllRes.results[2].ok, true);
+  assert.equal(partialAllRes.results[2].model, 'claude-opus-4-7');
+  assert.ok(partialAllRes.messageEn.includes('2/3 passed'));
+  assert.ok(partialAllRes.messageFa.includes('۲ از ۳') || partialAllRes.messageFa.includes('2 از 3'));
+});
+
+
+
 

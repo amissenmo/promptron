@@ -52,8 +52,8 @@ export const Footer: React.FC<FooterProps> = ({
 
             <p className="text-xs leading-relaxed text-[#5F6368] dark:text-gray-400">
               {isFa
-                ? 'پلتفرم تخصصی ساخت پرامت، پرامت نویسی و مهندسی پرامت برای ایجنت و مدل‌های هوش مصنوعی (ai).'
-                : 'Specialized AI prompt engineering and multi-agent prompt studio for accurate, token-efficient workflows.'}
+                ? 'استودیو مهندسی پرامپت و اجرای هوشمند روی مدل‌های AI.'
+                : 'AI prompt engineering studio for fast, token-efficient workflows.'}
             </p>
 
             <div>
@@ -80,7 +80,7 @@ export const Footer: React.FC<FooterProps> = ({
                   className="inline-flex items-center gap-2 hover:text-[#1A73E8] dark:hover:text-blue-400 transition-colors cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#1A73E8] dark:text-blue-400" />
-                  <span>{isFa ? 'استودیو پرامپت' : 'Prompt Studio'}</span>
+                  <span>{isFa ? 'استودیو' : 'Studio'}</span>
                 </button>
               </li>
               <li>
@@ -90,7 +90,7 @@ export const Footer: React.FC<FooterProps> = ({
                   className="inline-flex items-center gap-2 hover:text-[#1A73E8] dark:hover:text-blue-400 transition-colors cursor-pointer"
                 >
                   <Gem className="w-3.5 h-3.5 text-[#F9AB00]" />
-                  <span>{isFa ? 'تعرفه‌ها و بسته‌ها' : 'Pricing & Plans'}</span>
+                  <span>{isFa ? 'تعرفه‌ها' : 'Pricing'}</span>
                 </button>
               </li>
               <li>
@@ -100,7 +100,7 @@ export const Footer: React.FC<FooterProps> = ({
                   className="inline-flex items-center gap-2 hover:text-[#1A73E8] dark:hover:text-blue-400 transition-colors cursor-pointer"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-[#1A73E8] dark:text-blue-400" />
-                  <span>{isFa ? 'وبلاگ و مقالات' : 'Blog & Articles'}</span>
+                  <span>{isFa ? 'وبلاگ' : 'Blog'}</span>
                 </button>
               </li>
               <li>
@@ -110,7 +110,7 @@ export const Footer: React.FC<FooterProps> = ({
                   className="inline-flex items-center gap-2 hover:text-[#1A73E8] dark:hover:text-blue-400 transition-colors cursor-pointer"
                 >
                   <LayoutDashboard className="w-3.5 h-3.5 text-[#1E8E3E] dark:text-emerald-400" />
-                  <span>{isFa ? 'داشبورد کاربری' : 'User Dashboard'}</span>
+                  <span>{isFa ? 'داشبورد' : 'Dashboard'}</span>
                 </button>
               </li>
               <li>
@@ -121,7 +121,7 @@ export const Footer: React.FC<FooterProps> = ({
                   className="inline-flex items-center gap-2 hover:text-[#1A73E8] dark:hover:text-blue-400 transition-colors"
                 >
                   <ExternalLink className="w-3.5 h-3.5 text-[#1A73E8] dark:text-blue-400" />
-                  <span>{isFa ? 'تیم ما (نکسترون)' : 'Our Team (Nextron)'}</span>
+                  <span>{isFa ? 'تیم نکسترون' : 'Nextron'}</span>
                 </a>
               </li>
             </ul>
@@ -130,7 +130,7 @@ export const Footer: React.FC<FooterProps> = ({
           {/* Column 3: راهنما و پشتیبانی (Help & Support) */}
           <div>
             <h3 className="text-xs sm:text-sm font-bold text-[#1F1F1F] dark:text-white mb-3.5">
-              {isFa ? 'راهنما و پشتیبانی' : 'Help & Support'}
+              {isFa ? 'پشتیبانی' : 'Support'}
             </h3>
             <ul className="space-y-2.5 text-xs font-medium">
               <li>
@@ -143,11 +143,7 @@ export const Footer: React.FC<FooterProps> = ({
                   className="inline-flex items-center gap-2 hover:text-[#1A73E8] dark:hover:text-blue-400 transition-colors cursor-pointer"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-[#1A73E8] dark:text-blue-400" />
-                  <span>
-                    {isFa
-                      ? 'راهنمای مهندسی پرامپت'
-                      : 'Prompt Engineering Guide'}
-                  </span>
+                  <span>{isFa ? 'راهنمای پرامپت' : 'Prompt Guide'}</span>
                 </a>
               </li>
               <li>
@@ -170,9 +166,7 @@ export const Footer: React.FC<FooterProps> = ({
                   className="inline-flex items-center gap-2 hover:text-[#1A73E8] dark:hover:text-blue-400 transition-colors cursor-pointer"
                 >
                   <MessageSquare className="w-3.5 h-3.5 text-[#1E8E3E] dark:text-emerald-400" />
-                  <span>
-                    {isFa ? 'ارسال تیکت پشتیبانی' : 'Submit Support Ticket'}
-                  </span>
+                  <span>{isFa ? 'تیکت پشتیبانی' : 'Support Ticket'}</span>
                 </button>
               </li>
             </ul>
@@ -194,9 +188,7 @@ export const Footer: React.FC<FooterProps> = ({
                   className="inline-flex items-center gap-2 hover:text-[#1A73E8] dark:hover:text-blue-400 transition-colors cursor-pointer"
                 >
                   <Scale className="w-3.5 h-3.5 text-[#5F6368] dark:text-gray-400" />
-                  <span>
-                    {isFa ? 'قوانین و شرایط استفاده' : 'Terms of Service'}
-                  </span>
+                  <span>{isFa ? 'قوانین استفاده' : 'Terms'}</span>
                 </a>
               </li>
               <li>
@@ -209,7 +201,7 @@ export const Footer: React.FC<FooterProps> = ({
                   className="inline-flex items-center gap-2 hover:text-[#1A73E8] dark:hover:text-blue-400 transition-colors cursor-pointer"
                 >
                   <Lock className="w-3.5 h-3.5 text-[#5F6368] dark:text-gray-400" />
-                  <span>{isFa ? 'حریم خصوصی' : 'Privacy Policy'}</span>
+                  <span>{isFa ? 'حریم خصوصی' : 'Privacy'}</span>
                 </a>
               </li>
             </ul>
@@ -220,8 +212,8 @@ export const Footer: React.FC<FooterProps> = ({
         <div className="mt-10 pt-6 border-t border-[#F1F3F4] dark:border-gray-800 flex flex-wrap items-center justify-between gap-3 text-xs text-[#5F6368] dark:text-gray-400">
           <span>
             {isFa
-              ? '© ۲۰۲۶ Promptron (پرامپترون) — کلیه حقوق محفوظ است.'
-              : '© 2026 Promptron — All rights reserved.'}
+              ? '© ۲۰۲۶ Promptron — تمامی حقوق محفوظ است.'
+              : '© 2026 Promptron. All rights reserved.'}
           </span>
           <span className="font-mono text-[11px]" dir="ltr">
             {adminEmail}

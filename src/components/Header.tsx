@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { SaasUser, AdminNotificationItem } from '../utils/saasStore';
+import { formatCleanHeaderUserName } from '../utils/uiHelpers';
 import { DashboardSubTab } from './UserDashboardView';
 import { DedicatedPageId } from './DedicatedContentPage';
 
@@ -76,10 +77,18 @@ export const Header: React.FC<HeaderProps> = ({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notifMenuOpen, setNotifMenuOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [user?.photoUrl]);
+
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const cleanDisplayName = user
+    ? formatCleanHeaderUserName(user.fullName, user.username)
+    : '';
 
   const formatNum = (n: number) =>
     isFa ? n.toLocaleString('fa-IR') : n.toString();
@@ -99,8 +108,19 @@ export const Header: React.FC<HeaderProps> = ({
         setNotifMenuOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setUserMenuOpen(false);
+        setNotifMenuOpen(false);
+        setMobileDrawerOpen(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   // Center public links ONLY (NO emojis, minimal & professional)
@@ -127,15 +147,19 @@ export const Header: React.FC<HeaderProps> = ({
   ];
 
   return (
-    <header className="sticky top-0 z-30 bg-white/95 dark:bg-gray-900/95 backdrop-blur-xs border-b border-[#E8EAED] dark:border-gray-800 w-full transition-colors">
-      <div className="max-w-[1280px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-6">
-        {/* Zone 1 (Right Side in RTL): Hamburger Button (< md) + Brand Logo & Promptron Name */}
-        <div className="flex items-center gap-2 shrink-0">
+    <header className="sticky top-0 z-40 bg-white/95 dark:bg-gray-900/95 backdrop-blur-xs border-b border-[#E8EAED] dark:border-gray-800 w-full transition-colors">
+      <div className="max-w-[1280px] mx-auto px-3 sm:px-5 lg:px-6 h-14 md:h-16 flex items-center justify-between gap-2 md:gap-3 lg:gap-6">
+        {/* Zone 1 (Start): Hamburger Button (< md) + Compact Brand Logo & Wordmark */}
+        <div className="flex items-center gap-2 shrink-0 min-w-0">
           {/* Mobile Hamburger Menu Toggle (< 768px) */}
           <button
             type="button"
             data-testid="mobile-menu-toggle"
-            onClick={() => setMobileDrawerOpen((prev) => !prev)}
+            onClick={() => {
+              setUserMenuOpen(false);
+              setNotifMenuOpen(false);
+              setMobileDrawerOpen((prev) => !prev);
+            }}
             aria-expanded={mobileDrawerOpen}
             aria-label={
               mobileDrawerOpen
@@ -146,7 +170,7 @@ export const Header: React.FC<HeaderProps> = ({
                 ? 'باز کردن منوی موبایل'
                 : 'Open Mobile Menu'
             }
-            className="md:hidden p-2 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 border border-[#E2E8F0] dark:border-gray-700 text-[#1F1F1F] dark:text-white transition-colors cursor-pointer"
+            className="md:hidden w-9 h-9 inline-flex items-center justify-center rounded-xl bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 border border-[#E2E8F0] dark:border-gray-700 text-[#1F1F1F] dark:text-white transition-colors cursor-pointer shrink-0"
           >
             {mobileDrawerOpen ? (
               <X className="w-4 h-4" />
@@ -161,9 +185,9 @@ export const Header: React.FC<HeaderProps> = ({
               setMobileDrawerOpen(false);
               onSelectView('studio');
             }}
-            className="flex items-center gap-2.5 group focus:outline-none cursor-pointer shrink-0"
+            className="flex items-center gap-2 group focus:outline-none cursor-pointer shrink-0 min-w-0"
           >
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white dark:bg-gray-800 border border-[#CBD5E1] dark:border-gray-700 flex items-center justify-center p-1 group-hover:border-[#0F172A] dark:group-hover:border-white transition-colors overflow-hidden shadow-2xs">
+            <div className="w-8 h-8 md:w-9 md:h-9 rounded-xl bg-white dark:bg-gray-800 border border-[#CBD5E1] dark:border-gray-700 flex items-center justify-center p-1 group-hover:border-[#0F172A] dark:group-hover:border-white transition-colors overflow-hidden shadow-2xs shrink-0">
               <img
                 src="/assets/aistudio/logo_6bea8b2b.jpg"
                 alt="Promptron Logo"
@@ -175,7 +199,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="w-full h-full object-contain dark:invert"
               />
             </div>
-            <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-[#0F172A] dark:text-white whitespace-nowrap shrink-0">
+            <span className="font-display text-base md:text-lg font-bold tracking-tight text-[#0F172A] dark:text-white whitespace-nowrap shrink-0">
               Promptron
             </span>
           </button>
@@ -184,7 +208,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Zone 2 (Center, Desktop >= md): Primary Public Links + "تیم ما" external link */}
         <nav
           aria-label={isFa ? 'ناوبری اصلی' : 'Primary Navigation'}
-          className="hidden md:flex items-center gap-2 lg:gap-3"
+          className="hidden md:flex items-center gap-1 lg:gap-2.5 min-w-0"
         >
           {publicNavItems.map((item) => {
             const isActive = activeView === item.id;
@@ -193,7 +217,7 @@ export const Header: React.FC<HeaderProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectView(item.id)}
-                className={`relative py-1.5 px-3.5 rounded-xl text-xs lg:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative py-1.5 px-2.5 lg:px-3.5 rounded-xl text-xs lg:text-sm font-bold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
                     ? 'bg-[#0F172A] text-white dark:bg-white dark:text-[#0F172A] shadow-2xs'
                     : 'text-[#5F6368] dark:text-gray-300 hover:text-[#0F172A] dark:hover:text-white hover:bg-[#F1F5F9] dark:hover:bg-gray-800'
@@ -208,34 +232,39 @@ export const Header: React.FC<HeaderProps> = ({
             href="https://nextron.ir"
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 py-1.5 px-3.5 rounded-xl text-xs lg:text-sm font-bold text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white hover:bg-[#F8FAFD] dark:hover:bg-gray-800 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 py-1.5 px-2.5 lg:px-3.5 rounded-xl text-xs lg:text-sm font-bold text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white hover:bg-[#F8FAFD] dark:hover:bg-gray-800 transition-colors whitespace-nowrap shrink-0"
           >
             <span>{isFa ? 'تیم ما' : 'Our Team'}</span>
             <ExternalLink className="w-3 h-3 opacity-60" />
           </a>
         </nav>
 
-        {/* Zone 3 (Left Side in RTL): Admin Notification Bell + Dark Mode / Language Toggle + User Profile Pill */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Admin-Only Notification Center Bell Icon (🔔) */}
+        {/* Zone 3 (End): Admin Notification Bell + Desktop Theme/Lang Toggles + User Avatar / Desktop Pill */}
+        <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+          {/* Admin-Only Notification Center Bell Icon */}
           {user?.role === 'admin' && (
-            <div className="relative" ref={notifRef}>
+            <div className="relative shrink-0" ref={notifRef}>
               <button
                 type="button"
-                onClick={() => setNotifMenuOpen((prev) => !prev)}
+                data-testid="admin-notif-bell"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  setMobileDrawerOpen(false);
+                  setNotifMenuOpen((prev) => !prev);
+                }}
                 aria-label={
                   isFa
                     ? `مرکز اعلان‌های مدیریت (${formatNum(unreadCount)} پیام خوانده‌نشده)`
                     : `Admin Notifications (${unreadCount} unread)`
                 }
                 aria-expanded={notifMenuOpen}
-                className="relative p-1.5 sm:p-2 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 border border-[#E2E8F0] dark:border-gray-700 text-[#1F1F1F] dark:text-gray-100 transition-colors cursor-pointer"
+                className="relative w-9 h-9 md:w-auto md:h-auto md:p-2 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 border border-[#E2E8F0] dark:border-gray-700 text-[#1F1F1F] dark:text-gray-100 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
               >
                 <Bell className="w-4 h-4 text-[#1A73E8] dark:text-blue-400" />
                 {unreadCount > 0 && (
                   <span
                     data-testid="admin-notif-badge"
-                    className="absolute -top-1.5 -end-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D93025] text-white text-[10px] font-bold flex items-center justify-center tabular-nums"
+                    className="absolute -top-1 -end-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#D93025] text-white text-[9px] font-bold flex items-center justify-center tabular-nums leading-none ring-2 ring-white dark:ring-gray-900"
                   >
                     {formatNum(unreadCount)}
                   </span>
@@ -248,7 +277,7 @@ export const Header: React.FC<HeaderProps> = ({
                   aria-label={
                     isFa ? 'مرکز اعلان‌های زنده ادمین' : 'Admin Notification Center'
                   }
-                  className="absolute end-0 mt-2 w-80 sm:w-96 max-w-[calc(100vw-24px)] rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 m3-composer-shadow z-50 overflow-hidden"
+                  className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:end-0 sm:top-auto sm:mt-2 sm:w-96 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 m3-composer-shadow z-50 overflow-hidden"
                 >
                   <div className="px-4 py-3 border-b border-[#F1F3F4] dark:border-gray-800 flex items-center justify-between gap-2 bg-[#F8FAFD] dark:bg-gray-800/70">
                     <div>
@@ -262,8 +291,8 @@ export const Header: React.FC<HeaderProps> = ({
                       </h3>
                       <p className="text-[11px] text-[#5F6368] dark:text-gray-400 mt-0.5">
                         {isFa
-                          ? 'با کلیک روی هر اعلان، مستقیماً به همان بخش منتقل می‌شوید'
-                          : 'Click any event to deep-link directly to that record'}
+                          ? 'برای مشاهده جزئیات کلیک کنید'
+                          : 'Click any item to inspect'}
                       </p>
                     </div>
                     {unreadCount > 0 && onMarkAllNotificationsRead && (
@@ -351,9 +380,10 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
 
-          {/* Dark Mode / Surface Toggle */}
+          {/* Desktop-Only Dark Mode / Surface Toggle (moved to Mobile Drawer on < md) */}
           <button
             type="button"
+            data-testid="theme-toggle-btn"
             onClick={onToggleDarkMode}
             aria-label={
               darkMode
@@ -373,61 +403,91 @@ export const Header: React.FC<HeaderProps> = ({
                 ? 'حالت شب'
                 : 'Dark Mode'
             }
-            className="p-1.5 sm:p-2 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 border border-[#E2E8F0] dark:border-gray-700 text-[#5F6368] dark:text-gray-200 hover:text-[#1F1F1F] dark:hover:text-white transition-colors cursor-pointer"
+            className="hidden md:inline-flex p-2 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 border border-[#E2E8F0] dark:border-gray-700 text-[#5F6368] dark:text-gray-200 hover:text-[#1F1F1F] dark:hover:text-white items-center justify-center transition-colors cursor-pointer shrink-0"
           >
             {darkMode ? (
-              <Sun className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#F9AB00]" />
+              <Sun className="w-4 h-4 text-[#F9AB00]" />
             ) : (
-              <Moon className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <Moon className="w-4 h-4" />
             )}
           </button>
 
-          {/* Language Toggle */}
+          {/* Desktop-Only Language Toggle (moved to Mobile Drawer on < md) */}
           <button
             type="button"
+            data-testid="lang-toggle-btn"
             onClick={onToggleLang}
             aria-label={isFa ? 'Switch to English' : 'تغییر زبان به فارسی'}
-            className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 border border-[#E2E8F0] dark:border-gray-700 text-[10px] sm:text-xs font-bold text-[#5F6368] dark:text-gray-200 hover:text-[#1F1F1F] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="hidden md:inline-flex px-2.5 py-1.5 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#5F6368] dark:text-gray-200 hover:text-[#1F1F1F] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {isFa ? 'FA | EN' : 'EN | FA'}
           </button>
 
-          {/* User Profile Pill / Avatar Dropdown Menu */}
-          <div className="relative" ref={dropdownRef}>
+          {/* User Profile Avatar (< md: compact w-9 h-9 circle; >= md: clean pill with short name + optional Admin badge) */}
+          <div className="relative shrink-0" ref={dropdownRef}>
             <button
               type="button"
-              onClick={() => setUserMenuOpen((prev) => !prev)}
+              data-testid="header-user-pill"
+              onClick={() => {
+                setNotifMenuOpen(false);
+                setMobileDrawerOpen(false);
+                setUserMenuOpen((prev) => !prev);
+              }}
               aria-expanded={userMenuOpen}
               aria-haspopup="menu"
               aria-label={
                 user
-                  ? `${user.fullName} — منوی کاربری`
+                  ? isFa
+                    ? `${cleanDisplayName} — منوی کاربری`
+                    : `${cleanDisplayName} — Account Menu`
                   : isFa
                   ? 'منوی حساب کاربری'
                   : 'Account Menu'
               }
-              className={`inline-flex items-center gap-1.5 ps-1 pe-2 sm:ps-1.5 sm:pe-2.5 py-1 rounded-full border text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`w-9 h-9 p-0 justify-center md:w-auto md:h-auto md:ps-1.5 md:pe-2.5 md:py-1 inline-flex items-center md:gap-1.5 rounded-full border text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                 user?.role === 'admin'
                   ? 'bg-[#0F172A] border-[#334155] text-white'
                   : 'bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] dark:hover:bg-gray-700 border-[#E2E8F0] dark:border-gray-700 text-[#1F1F1F] dark:text-white'
               }`}
             >
-              <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-[#1A73E8] text-white flex items-center justify-center text-xs font-bold uppercase shrink-0">
+              <span className="w-7 h-7 rounded-full bg-[#1A73E8] text-white flex items-center justify-center text-xs font-bold uppercase shrink-0 overflow-hidden">
                 {user ? (
-                  user.fullName.charAt(0)
+                  user.photoUrl && !avatarLoadError ? (
+                    <img
+                      src={user.photoUrl}
+                      alt={cleanDisplayName}
+                      data-testid="header-user-avatar"
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarLoadError(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    cleanDisplayName.charAt(0)
+                  )
                 ) : (
                   <User className="w-3.5 h-3.5" />
                 )}
               </span>
-              <span className="hidden md:inline max-w-[120px] truncate">
+              <span
+                data-testid="header-user-display-name"
+                className="hidden md:inline max-w-[160px] truncate"
+              >
                 {user
-                  ? user.fullName
+                  ? cleanDisplayName
                   : isFa
                   ? 'ورود / حساب'
                   : 'Sign In'}
               </span>
+              {user?.role === 'admin' && (
+                <span
+                  data-testid="header-admin-badge"
+                  className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded-md bg-blue-500/20 text-blue-200 border border-blue-400/30 text-[10px] font-bold leading-none shrink-0"
+                >
+                  {isFa ? 'ادمین' : 'Admin'}
+                </span>
+              )}
               <ChevronDown
-                className={`w-3 h-3 sm:w-3.5 sm:h-3.5 opacity-75 transition-transform ${
+                className={`hidden md:block w-3.5 h-3.5 opacity-75 transition-transform shrink-0 ${
                   userMenuOpen ? 'rotate-180' : ''
                 }`}
               />
@@ -436,24 +496,46 @@ export const Header: React.FC<HeaderProps> = ({
             {userMenuOpen && (
               <div
                 role="menu"
-                className="absolute end-0 mt-2 w-64 max-w-[calc(100vw-24px)] rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow py-2 z-50"
+                className="fixed inset-x-3 top-16 sm:absolute sm:inset-x-auto sm:end-0 sm:top-auto sm:mt-2 sm:w-64 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto rounded-2xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow py-2 z-50"
               >
                 {/* User Summary Header inside Dropdown */}
                 <div className="px-4 py-2.5 border-b border-[#F1F3F4] dark:border-gray-800">
                   {user ? (
-                    <>
-                      <div className="text-xs font-bold text-[#1F1F1F] dark:text-white truncate">
-                        {user.fullName}
+                    <div className="flex items-start gap-2.5">
+                      <span className="w-9 h-9 rounded-full bg-[#1A73E8] text-white flex items-center justify-center text-xs font-bold uppercase shrink-0 overflow-hidden mt-0.5">
+                        {user.photoUrl && !avatarLoadError ? (
+                          <img
+                            src={user.photoUrl}
+                            alt={cleanDisplayName}
+                            referrerPolicy="no-referrer"
+                            onError={() => setAvatarLoadError(true)}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          cleanDisplayName.charAt(0)
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-bold text-[#1F1F1F] dark:text-white truncate">
+                            {cleanDisplayName}
+                          </span>
+                          {user.role === 'admin' && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-[#E8F0FE] dark:bg-blue-950/70 text-[#1A73E8] dark:text-blue-300 text-[10px] font-bold leading-none shrink-0">
+                              {isFa ? 'ادمین' : 'Admin'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#5F6368] dark:text-gray-400 truncate mt-0.5">
+                          {user.email}
+                        </div>
+                        <div className="mt-1.5 text-[11px] font-semibold text-[#1A73E8] dark:text-blue-400 tabular-nums">
+                          {isFa
+                            ? `موجودی: ${formatNum(tokenBalance)} توکن`
+                            : `Balance: ${tokenBalance} Tokens`}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-[#5F6368] dark:text-gray-400 truncate mt-0.5">
-                        {user.email}
-                      </div>
-                      <div className="mt-1.5 text-[11px] font-semibold text-[#1A73E8] dark:text-blue-400 tabular-nums">
-                        {isFa
-                          ? `موجودی: ${formatNum(tokenBalance)} توکن`
-                          : `Balance: ${tokenBalance} Tokens`}
-                      </div>
-                    </>
+                    </div>
                   ) : (
                     <>
                       <div className="text-xs font-bold text-[#1F1F1F] dark:text-white">
@@ -466,8 +548,8 @@ export const Header: React.FC<HeaderProps> = ({
                       </div>
                       <div className="text-[11px] text-[#5F6368] dark:text-gray-400 mt-1">
                         {isFa
-                          ? 'برای دسترسی به پرامپت‌های ذخیره‌شده و تنظیمات API وارد شوید.'
-                          : 'Sign in to access My Prompts & API Settings.'}
+                          ? 'برای ذخیره پرامپت‌ها و تنظیمات API وارد شوید.'
+                          : 'Sign in to save prompts & configure API.'}
                       </div>
                     </>
                   )}
@@ -486,7 +568,7 @@ export const Header: React.FC<HeaderProps> = ({
                       className="w-full px-4 py-2.5 text-start text-xs font-bold text-[#1F1F1F] dark:text-gray-100 hover:bg-[#F8FAFD] dark:hover:bg-gray-800 flex items-center gap-2.5 cursor-pointer"
                     >
                       <LayoutDashboard className="w-4 h-4 text-[#1A73E8] dark:text-blue-400" />
-                      <span>{isFa ? 'داشبورد کاربری' : 'User Dashboard'}</span>
+                      <span>{isFa ? 'داشبورد' : 'Dashboard'}</span>
                     </button>
 
                     <button
@@ -512,7 +594,7 @@ export const Header: React.FC<HeaderProps> = ({
                       className="w-full px-4 py-2.5 text-start text-xs font-bold text-[#1F1F1F] dark:text-gray-100 hover:bg-[#F8FAFD] dark:hover:bg-gray-800 flex items-center gap-2.5 cursor-pointer"
                     >
                       <CreditCard className="w-4 h-4 text-[#F9AB00]" />
-                      <span>{isFa ? 'خریدها' : 'Purchases & Orders'}</span>
+                      <span>{isFa ? 'تراکنش‌ها' : 'Billing'}</span>
                     </button>
 
                     <button
@@ -525,11 +607,7 @@ export const Header: React.FC<HeaderProps> = ({
                       className="w-full px-4 py-2.5 text-start text-xs font-bold text-[#1F1F1F] dark:text-gray-100 hover:bg-[#F8FAFD] dark:hover:bg-gray-800 flex items-center gap-2.5 cursor-pointer"
                     >
                       <Settings className="w-4 h-4 text-[#5F6368] dark:text-gray-400" />
-                      <span>
-                        {isFa
-                          ? 'تنظیمات اتصال API'
-                          : 'API Connection Settings'}
-                      </span>
+                      <span>{isFa ? 'تنظیمات API' : 'API Settings'}</span>
                     </button>
 
                     {user.role === 'admin' && (
@@ -544,9 +622,7 @@ export const Header: React.FC<HeaderProps> = ({
                       >
                         <span className="inline-flex items-center gap-2.5">
                           <Shield className="w-4 h-4 text-[#1A73E8] dark:text-blue-400" />
-                          <span>
-                            {isFa ? 'پنل مدیریت سیستم' : 'Admin Console'}
-                          </span>
+                          <span>{isFa ? 'پنل مدیریت' : 'Admin Panel'}</span>
                         </span>
                         {pendingOrdersCount + openTicketsCount > 0 && (
                           <span className="text-[11px] font-mono font-bold text-[#D93025] dark:text-red-400">
@@ -584,11 +660,7 @@ export const Header: React.FC<HeaderProps> = ({
                       className="w-full px-4 py-2.5 text-start text-xs font-bold text-[#1A73E8] dark:text-blue-400 hover:bg-[#E8F0FE]/60 dark:hover:bg-blue-950/40 flex items-center gap-2.5 cursor-pointer"
                     >
                       <LogIn className="w-4 h-4" />
-                      <span>
-                        {isFa
-                          ? 'ورود / ثبت‌نام حساب کاربری'
-                          : 'Sign In / Create Account'}
-                      </span>
+                      <span>{isFa ? 'ورود / ثبت‌نام' : 'Sign In / Sign Up'}</span>
                     </button>
                   )}
                 </div>
@@ -602,8 +674,91 @@ export const Header: React.FC<HeaderProps> = ({
       {mobileDrawerOpen && (
         <div
           data-testid="mobile-navigation-drawer"
-          className="md:hidden border-t border-[#E8EAED] dark:border-gray-800 bg-white dark:bg-gray-900 px-4 py-3 space-y-2 m3-card-shadow"
+          className="md:hidden border-t border-[#E8EAED] dark:border-gray-800 bg-white dark:bg-gray-900 px-3.5 py-3 space-y-3 m3-card-shadow max-h-[calc(100dvh-3.5rem)] overflow-y-auto relative z-50"
         >
+          {/* Mobile Quick Controls: Full-Width Segmented Language & Theme Switchers */}
+          <div className="grid grid-cols-1 gap-2 pb-3 border-b border-[#F1F3F4] dark:border-gray-800">
+            {/* Language Switcher Segmented Control */}
+            <div
+              role="group"
+              aria-label={isFa ? 'انتخاب زبان رابط کاربری' : 'Interface Language'}
+              data-testid="mobile-lang-segmented"
+              className="grid grid-cols-2 p-1 rounded-xl bg-[#F1F3F4] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 gap-1"
+            >
+              <button
+                type="button"
+                data-testid="mobile-lang-fa-btn"
+                aria-pressed={isFa}
+                onClick={() => {
+                  if (!isFa) onToggleLang();
+                }}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  isFa
+                    ? 'bg-white dark:bg-gray-900 text-[#1A73E8] dark:text-blue-400 shadow-2xs'
+                    : 'text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white'
+                }`}
+              >
+                فارسی (FA)
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-lang-en-btn"
+                aria-pressed={!isFa}
+                onClick={() => {
+                  if (isFa) onToggleLang();
+                }}
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  !isFa
+                    ? 'bg-white dark:bg-gray-900 text-[#1A73E8] dark:text-blue-400 shadow-2xs'
+                    : 'text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white'
+                }`}
+              >
+                English (EN)
+              </button>
+            </div>
+
+            {/* Dark / Light Mode Segmented Control */}
+            <div
+              role="group"
+              aria-label={isFa ? 'انتخاب تم نمایش' : 'Display Theme'}
+              data-testid="mobile-theme-segmented"
+              className="grid grid-cols-2 p-1 rounded-xl bg-[#F1F3F4] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 gap-1"
+            >
+              <button
+                type="button"
+                data-testid="mobile-theme-light-btn"
+                aria-pressed={!darkMode}
+                onClick={() => {
+                  if (darkMode) onToggleDarkMode();
+                }}
+                className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  !darkMode
+                    ? 'bg-white dark:bg-gray-900 text-[#1F1F1F] dark:text-white shadow-2xs'
+                    : 'text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5 text-[#F9AB00] shrink-0" />
+                <span>{isFa ? 'حالت روز' : 'Light Mode'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="mobile-theme-dark-btn"
+                aria-pressed={darkMode}
+                onClick={() => {
+                  if (!darkMode) onToggleDarkMode();
+                }}
+                className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  darkMode
+                    ? 'bg-white dark:bg-gray-900 text-[#1A73E8] dark:text-blue-400 shadow-2xs'
+                    : 'text-[#5F6368] dark:text-gray-300 hover:text-[#1F1F1F] dark:hover:text-white'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5 shrink-0" />
+                <span>{isFa ? 'حالت شب' : 'Dark Mode'}</span>
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 gap-1.5">
             {publicNavItems.map((item) => {
               const isActive = activeView === item.id;
@@ -615,7 +770,7 @@ export const Header: React.FC<HeaderProps> = ({
                     setMobileDrawerOpen(false);
                     onSelectView(item.id);
                   }}
-                  className={`w-full text-start px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  className={`w-full min-h-[42px] text-start px-3.5 py-2 rounded-xl text-sm font-bold transition-colors cursor-pointer flex items-center ${
                     isActive
                       ? 'text-[#1A73E8] dark:text-blue-400 bg-[#E8F0FE]/70 dark:bg-blue-950/60'
                       : 'text-[#1F1F1F] dark:text-gray-200 hover:bg-[#F8FAFD] dark:hover:bg-gray-800'
@@ -631,15 +786,15 @@ export const Header: React.FC<HeaderProps> = ({
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setMobileDrawerOpen(false)}
-              className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold text-[#5F6368] dark:text-gray-300 hover:bg-[#F8FAFD] dark:hover:bg-gray-800 transition-colors"
+              className="w-full min-h-[42px] flex items-center justify-between px-3.5 py-2 rounded-xl text-sm font-bold text-[#5F6368] dark:text-gray-300 hover:bg-[#F8FAFD] dark:hover:bg-gray-800 transition-colors"
             >
               <span>{isFa ? 'تیم ما' : 'Our Team'}</span>
               <ExternalLink className="w-3.5 h-3.5 opacity-60" />
             </a>
           </div>
 
-          <div className="pt-2 border-t border-[#F1F3F4] dark:border-gray-800 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-bold text-[#1A73E8] dark:text-blue-400 tabular-nums">
+          <div className="pt-2.5 border-t border-[#F1F3F4] dark:border-gray-800 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-[#1A73E8] dark:text-blue-400 tabular-nums">
               {isFa
                 ? `موجودی توکن: ${formatNum(tokenBalance)}`
                 : `Token Balance: ${tokenBalance}`}
@@ -651,9 +806,9 @@ export const Header: React.FC<HeaderProps> = ({
                   setMobileDrawerOpen(false);
                   onSelectView('dashboard', 'overview');
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#E8F0FE] dark:bg-blue-950/70 text-[#1A73E8] dark:text-blue-300 text-xs font-bold cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E8F0FE] dark:bg-blue-950/70 text-[#1A73E8] dark:text-blue-300 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
-                <LayoutDashboard className="w-3.5 h-3.5" />
+                <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
                 <span>{isFa ? 'داشبورد کاربری' : 'Dashboard'}</span>
               </button>
             ) : (
@@ -663,9 +818,9 @@ export const Header: React.FC<HeaderProps> = ({
                   setMobileDrawerOpen(false);
                   onOpenAuthModal();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1A73E8] text-white text-xs font-bold cursor-pointer"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1A73E8] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
               >
-                <LogIn className="w-3.5 h-3.5" />
+                <LogIn className="w-3.5 h-3.5 shrink-0" />
                 <span>{isFa ? 'ورود / ثبت‌نام' : 'Sign In'}</span>
               </button>
             )}

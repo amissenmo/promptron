@@ -50,7 +50,7 @@ export function normalizeDigitsToAscii(raw: string): string {
 }
 
 /**
- * Registration Form Schema (Zod)
+ * Localized Registration Form Schema Factory (Zod)
  * - fullName: Required, min 3 chars
  * - username: Required, alphanumeric, 3-28 chars
  * - email: Required, valid email format
@@ -59,52 +59,89 @@ export function normalizeDigitsToAscii(raw: string): string {
  * - password: Required, minimum length of 8 characters
  * - confirmPassword: Required, must match password
  */
-export const registrationSchema = z
-  .object({
-    fullName: z
-      .string()
-      .trim()
-      .min(3, 'نام و نام خانوادگی باید حداقل ۳ کاراکتر باشد.'),
-    username: z
-      .string()
-      .trim()
-      .regex(
-        /^[a-zA-Z0-9_.-]{3,28}$/,
-        'نام کاربری باید حداقل ۳ کاراکتر انگلیسی یا عدد باشد.'
-      ),
-    email: z
-      .string()
-      .trim()
-      .email('لطفاً یک آدرس ایمیل معتبر وارد کنید.')
-      .regex(STRICT_EMAIL_REGEX, 'لطفاً یک آدرس ایمیل معتبر وارد کنید.'),
-    mobile: z
-      .string()
-      .transform(normalizeDigitsToAscii)
-      .refine((val) => PHONE_REGEX.test(val), {
-        message: 'شماره موبایل الزامی است و باید ۱۱ رقم عددی با پیش‌شماره 09 باشد.',
-      }),
-    nationalId: z
-      .string()
-      .transform(normalizeDigitsToAscii)
-      .refine((val) => NATIONAL_ID_REGEX.test(val), {
-        message: 'کد ملی الزامی است و باید دقیقاً ۱۰ رقم عددی باشد.',
-      }),
-    password: z
-      .string()
-      .min(8, 'رمز عبور الزامی است و باید حداقل ۸ کاراکتر باشد.'),
-    confirmPassword: z
-      .string()
-      .min(8, 'تکرار رمز عبور الزامی است و باید حداقل ۸ کاراکتر باشد.'),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: 'رمز عبور و تکرار آن با یکدیگر مطابقت ندارند.',
-    path: ['confirmPassword'],
-  });
+export function getRegistrationSchema(lang: 'fa' | 'en' = 'fa') {
+  const isFa = lang === 'fa';
+  return z
+    .object({
+      fullName: z
+        .string()
+        .trim()
+        .min(
+          3,
+          isFa
+            ? 'نام و نام خانوادگی باید حداقل ۳ کاراکتر باشد.'
+            : 'Full name must be at least 3 characters.'
+        ),
+      username: z
+        .string()
+        .trim()
+        .regex(
+          /^[a-zA-Z0-9_.-]{3,28}$/,
+          isFa
+            ? 'نام کاربری باید حداقل ۳ کاراکتر انگلیسی یا عدد باشد.'
+            : 'Username must be 3–28 alphanumeric characters (letters, numbers, _, ., -).'
+        ),
+      email: z
+        .string()
+        .trim()
+        .email(
+          isFa
+            ? 'لطفاً یک آدرس ایمیل معتبر وارد کنید.'
+            : 'Please enter a valid email address.'
+        )
+        .regex(
+          STRICT_EMAIL_REGEX,
+          isFa
+            ? 'لطفاً یک آدرس ایمیل معتبر وارد کنید.'
+            : 'Please enter a valid email address.'
+        ),
+      mobile: z
+        .string()
+        .transform(normalizeDigitsToAscii)
+        .refine((val) => PHONE_REGEX.test(val), {
+          message: isFa
+            ? 'شماره موبایل الزامی است و باید ۱۱ رقم عددی با پیش‌شماره 09 باشد.'
+            : 'Mobile number is required and must be 11 digits starting with 09.',
+        }),
+      nationalId: z
+        .string()
+        .transform(normalizeDigitsToAscii)
+        .refine((val) => NATIONAL_ID_REGEX.test(val), {
+          message: isFa
+            ? 'کد ملی الزامی است و باید دقیقاً ۱۰ رقم عددی باشد.'
+            : 'National ID is required and must be exactly 10 digits.',
+        }),
+      password: z
+        .string()
+        .min(
+          8,
+          isFa
+            ? 'رمز عبور الزامی است و باید حداقل ۸ کاراکتر باشد.'
+            : 'Password is required and must be at least 8 characters.'
+        ),
+      confirmPassword: z
+        .string()
+        .min(
+          8,
+          isFa
+            ? 'تکرار رمز عبور الزامی است و باید حداقل ۸ کاراکتر باشد.'
+            : 'Confirm password is required and must be at least 8 characters.'
+        ),
+    })
+    .refine((data) => data.password === data.confirmPassword, {
+      message: isFa
+        ? 'رمز عبور و تکرار آن با یکدیگر مطابقت ندارند.'
+        : 'Password and confirmation password do not match.',
+      path: ['confirmPassword'],
+    });
+}
+
+export const registrationSchema = getRegistrationSchema('fa');
 
 export type RegistrationFormValues = z.infer<typeof registrationSchema>;
 
 /**
- * Support Ticket Form Schema (Zod)
+ * Localized Support Ticket Form Schema Factory (Zod)
  * - title: Required, min 3 chars
  * - department: billing | technical | prompt_consulting | management
  * - priority: normal | important | urgent
@@ -113,40 +150,68 @@ export type RegistrationFormValues = z.infer<typeof registrationSchema>;
  * - email: Required, valid email format
  * - messageText: Required, min 5 chars
  */
-export const supportTicketSchema = z.object({
-  title: z
-    .string()
-    .trim()
-    .min(3, 'عنوان تیکت الزامی است و باید حداقل ۳ کاراکتر باشد.'),
-  department: z.enum([
-    'billing',
-    'technical',
-    'prompt_consulting',
-    'management',
-  ]),
-  priority: z.enum(['normal', 'important', 'urgent']),
-  mobile: z
-    .string()
-    .transform(normalizeDigitsToAscii)
-    .refine((val) => PHONE_REGEX.test(val), {
-      message: 'شماره موبایل الزامی است و باید ۱۱ رقم عددی با پیش‌شماره 09 باشد.',
-    }),
-  nationalId: z
-    .string()
-    .transform(normalizeDigitsToAscii)
-    .refine((val) => NATIONAL_ID_REGEX.test(val), {
-      message: 'کد ملی الزامی است و باید دقیقاً ۱۰ رقم عددی باشد.',
-    }),
-  email: z
-    .string()
-    .trim()
-    .email('لطفاً یک آدرس ایمیل معتبر وارد کنید.')
-    .regex(STRICT_EMAIL_REGEX, 'لطفاً یک آدرس ایمیل معتبر وارد کنید.'),
-  messageText: z
-    .string()
-    .trim()
-    .min(5, 'متن کامل پیام تیکت الزامی است و باید حداقل ۵ کاراکتر باشد.'),
-});
+export function getSupportTicketSchema(lang: 'fa' | 'en' = 'fa') {
+  const isFa = lang === 'fa';
+  return z.object({
+    title: z
+      .string()
+      .trim()
+      .min(
+        3,
+        isFa
+          ? 'عنوان تیکت الزامی است و باید حداقل ۳ کاراکتر باشد.'
+          : 'Ticket subject is required and must be at least 3 characters.'
+      ),
+    department: z.enum([
+      'billing',
+      'technical',
+      'prompt_consulting',
+      'management',
+    ]),
+    priority: z.enum(['normal', 'important', 'urgent']),
+    mobile: z
+      .string()
+      .transform(normalizeDigitsToAscii)
+      .refine((val) => PHONE_REGEX.test(val), {
+        message: isFa
+          ? 'شماره موبایل الزامی است و باید ۱۱ رقم عددی با پیش‌شماره 09 باشد.'
+          : 'Mobile number is required and must be 11 digits starting with 09.',
+      }),
+    nationalId: z
+      .string()
+      .transform(normalizeDigitsToAscii)
+      .refine((val) => NATIONAL_ID_REGEX.test(val), {
+        message: isFa
+          ? 'کد ملی الزامی است و باید دقیقاً ۱۰ رقم عددی باشد.'
+          : 'National ID is required and must be exactly 10 digits.',
+      }),
+    email: z
+      .string()
+      .trim()
+      .email(
+        isFa
+          ? 'لطفاً یک آدرس ایمیل معتبر وارد کنید.'
+          : 'Please enter a valid email address.'
+      )
+      .regex(
+        STRICT_EMAIL_REGEX,
+        isFa
+          ? 'لطفاً یک آدرس ایمیل معتبر وارد کنید.'
+          : 'Please enter a valid email address.'
+      ),
+    messageText: z
+      .string()
+      .trim()
+      .min(
+        5,
+        isFa
+          ? 'متن کامل پیام تیکت الزامی است و باید حداقل ۵ کاراکتر باشد.'
+          : 'Ticket message is required and must be at least 5 characters.'
+      ),
+  });
+}
+
+export const supportTicketSchema = getSupportTicketSchema('fa');
 
 export type SupportTicketFormValues = z.infer<typeof supportTicketSchema>;
 
@@ -165,6 +230,7 @@ export function validateRegistrationPayload(input: unknown): {
     };
   }
 
+  const parsedEn = getRegistrationSchema('en').safeParse(input);
   const fieldErrors: Record<string, string> = {};
   for (const issue of parsed.error.issues) {
     const key = String(issue.path[0] || 'form');
@@ -176,12 +242,14 @@ export function validateRegistrationPayload(input: unknown): {
   const firstMsg =
     parsed.error.issues[0]?.message ||
     'اطلاعات واردشده در فرم ثبت‌نام معتبر نیست.';
+  const firstMsgEn =
+    (!parsedEn.success ? parsedEn.error.issues[0]?.message : undefined) ||
+    'Validation failed: Phone must be 11 digits (^09\\d{9}$), National ID 10 digits, valid email, and password min 8 characters.';
 
   return {
     success: false,
     errorFa: firstMsg,
-    errorEn:
-      'Validation failed: Phone must be 11 digits (^09\\d{9}$), National ID 10 digits, valid email, and password min 8 characters.',
+    errorEn: firstMsgEn,
     fieldErrors,
   };
 }
@@ -201,6 +269,7 @@ export function validateSupportTicketPayload(input: unknown): {
     };
   }
 
+  const parsedEn = getSupportTicketSchema('en').safeParse(input);
   const fieldErrors: Record<string, string> = {};
   for (const issue of parsed.error.issues) {
     const key = String(issue.path[0] || 'form');
@@ -212,12 +281,14 @@ export function validateSupportTicketPayload(input: unknown): {
   const firstMsg =
     parsed.error.issues[0]?.message ||
     'اطلاعات واردشده در فرم تیکت پشتیبانی معتبر نیست.';
+  const firstMsgEn =
+    (!parsedEn.success ? parsedEn.error.issues[0]?.message : undefined) ||
+    'Validation failed: Phone must be 11 digits (^09\\d{9}$), National ID 10 digits, valid email, and ticket details required.';
 
   return {
     success: false,
     errorFa: firstMsg,
-    errorEn:
-      'Validation failed: Phone must be 11 digits (^09\\d{9}$), National ID 10 digits, valid email, and ticket details required.',
+    errorEn: firstMsgEn,
     fieldErrors,
   };
 }

@@ -1,12 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import {
-  signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
-  browserPopupRedirectResolver,
-} from 'firebase/auth';
 import {
   X,
   Lock,
@@ -27,18 +21,12 @@ import {
   registerCustomerAccount,
 } from '../utils/saasStore';
 import {
-  auth,
-  googleAuthProvider,
-  extractFirebaseAuthError,
-  isUserCancelledAuthError,
-  isUnauthorizedDomainAuthError,
-  getFriendlyAuthMaintenanceToast,
-  shouldFallbackToRedirect,
-  isRestrictedInAppBrowser,
+  authenticateWithGoogleOAuth,
+  getLocalizedAuthErrorMessage,
   syncUserToFirestore,
 } from '../lib/firebase';
 import {
-  registrationSchema,
+  getRegistrationSchema,
   RegistrationFormValues,
 } from '../utils/validationSchemas';
 import { PROMPTRON_LOGO_PATH } from './SeoHead';
@@ -68,14 +56,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [loginPassword, setLoginPassword] = useState('');
   const [loginSubmitted, setLoginSubmitted] = useState(false);
 
-  // Strict Registration Form powered by React Hook Form + Zod
+  // Strict Registration Form powered by React Hook Form + Localized Zod Schema
+  const localizedRegistrationSchema = useMemo(
+    () => getRegistrationSchema(uiLang),
+    [uiLang]
+  );
+
   const {
     register,
     handleSubmit: handleHookFormSubmit,
     formState: { errors: signupErrors },
     reset: resetSignupForm,
+    clearErrors: clearSignupErrors,
   } = useForm<RegistrationFormValues>({
-    resolver: zodResolver(registrationSchema),
+    resolver: zodResolver(localizedRegistrationSchema),
     mode: 'onTouched',
     defaultValues: {
       fullName: '',
@@ -87,6 +81,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       confirmPassword: '',
     },
   });
+
+  // Clear stale validation messages in previous language when uiLang toggles
+  useEffect(() => {
+    clearSignupErrors();
+  }, [uiLang, clearSignupErrors]);
 
   // Google OAuth Native Firebase Popup/Redirect State (Zero cached emails in UI state)
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -127,19 +126,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       uid: string;
       email: string;
       fullName: string;
+      displayName?: string;
       photoUrl?: string;
+      photoURL?: string;
       idToken?: string;
     }) => {
       const response = await fetch('/api/auth/google', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        credentials: 'include',
+        body: JSON.stringify({
+          uid: payload.uid,
+          email: payload.email,
+          displayName: payload.displayName || payload.fullName,
+          fullName: payload.fullName,
+          photoURL: payload.photoURL || payload.photoUrl,
+          photoUrl: payload.photoUrl || payload.photoURL,
+          idToken: payload.idToken,
+        }),
       });
       const data = await response.json();
       if (!response.ok || !data.success || !data.user) {
         throw new Error(
           (isFa ? data.errorFa : data.errorEn) || 'Google authentication failed'
         );
+      }
+      if (data.sessionToken) {
+        try {
+          window.localStorage.setItem(
+            'promptron_session_token',
+            String(data.sessionToken)
+          );
+        } catch {
+          // ignore storage errors
+        }
       }
       await syncUserToFirestore(data.user);
       if (data.isNewUser) {
@@ -152,60 +172,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     [isFa, onClose, onLoginSuccess, onRegisterSuccess]
   );
 
-  // Handle OAuth Redirect return state (`getRedirectResult`) when returning from mobile/in-app redirect flow
-  useEffect(() => {
-    let isMounted = true;
-    const checkRedirectResult = async () => {
-      try {
-        const credential = await getRedirectResult(
-          auth,
-          browserPopupRedirectResolver
-        );
-        if (!isMounted || !credential || !credential.user) return;
-
-        setGoogleLoading(true);
-        const fbUser = credential.user;
-        const idToken = await fbUser.getIdToken();
-        const email = (fbUser.email || '').trim().toLowerCase();
-        const fullName =
-          (fbUser.displayName || '').trim() ||
-          (email ? email.split('@')[0] : 'Google User');
-
-        await completeBackendGoogleProvisioning({
-          uid: fbUser.uid,
-          email,
-          fullName,
-          photoUrl: fbUser.photoURL || undefined,
-          idToken,
-        });
-      } catch (redirectErr) {
-        if (!isMounted) return;
-        const details = extractFirebaseAuthError(redirectErr);
-        if (isUserCancelledAuthError(details.code)) {
-          setErrorMsg(null);
-          return;
-        }
-        if (isUnauthorizedDomainAuthError(details.code)) {
-          setErrorMsg(null);
-          setToastNotice(getFriendlyAuthMaintenanceToast(uiLang));
-          return;
-        }
-        console.warn(
-          '[Promptron AuthModal] getRedirectResult warning:',
-          details
-        );
-      } finally {
-        if (isMounted) {
-          setGoogleLoading(false);
-        }
-      }
-    };
-
-    checkRedirectResult();
-    return () => {
-      isMounted = false;
-    };
-  }, [completeBackendGoogleProvisioning, uiLang]);
+  // Note: `getRedirectResult` is processed exclusively on top-level App mount so
+  // returning from `signInWithRedirect` always completes even when AuthModal is closed.
 
   if (!isOpen) return null;
 
@@ -219,6 +187,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
           identifier: loginIdentifier,
           password: loginPassword,
@@ -230,6 +199,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           isFa ? data.errorFa || 'خطا در ورود' : data.errorEn || 'Login failed'
         );
         return;
+      }
+      if (data.sessionToken) {
+        try {
+          window.localStorage.setItem(
+            'promptron_session_token',
+            String(data.sessionToken)
+          );
+        } catch {
+          // ignore storage errors
+        }
       }
       onLoginSuccess(data.user, data.state);
       onClose();
@@ -256,6 +235,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const response = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify(values),
       });
       const data = await response.json();
@@ -266,6 +246,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             : data.errorEn || 'Registration failed'
         );
         return;
+      }
+      if (data.sessionToken) {
+        try {
+          window.localStorage.setItem(
+            'promptron_session_token',
+            String(data.sessionToken)
+          );
+        } catch {
+          // ignore storage errors
+        }
       }
       resetSignupForm();
       onRegisterSuccess(data.state || data.updatedDb, data.newUser);
@@ -289,128 +279,61 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   /**
-   * Bulletproof Firebase Google OAuth handler:
-   * 1. Attempts `signInWithPopup` first (or `signInWithRedirect` directly in known restricted mobile webviews).
-   * 2. If `auth/unauthorized-domain` is thrown, captures it gracefully and shows a friendly toast notification
-   *    ("Login system is currently undergoing maintenance. Please try again in a few minutes.") without breaking form layout.
-   * 3. If `signInWithPopup` fails with popup-blocked or environment-specific errors, automatically falls back to `signInWithRedirect`.
+   * End-to-end Google OAuth handler:
+   * - Uses `signInWithPopup` with automatic fallback to `signInWithRedirect` on popup-blocked,
+   *   cancelled-popup-request, or restricted mobile in-app webviews.
+   * - Surfaces localized FA/EN toast/error messages for `auth/unauthorized-domain`,
+   *   `auth/network-request-failed`, and `auth/popup-closed-by-user` with `console.error` diagnostics.
    */
   const handleGoogleOAuthClick = async () => {
     resetMessages();
     setGoogleLoading(true);
 
-    // Proactively use redirect in mobile in-app browsers that block popups entirely
-    if (isRestrictedInAppBrowser()) {
-      try {
-        await signInWithRedirect(
-          auth,
-          googleAuthProvider,
-          browserPopupRedirectResolver
-        );
-        return;
-      } catch (redirectErr) {
-        const redirectDetails = extractFirebaseAuthError(redirectErr);
-        setGoogleLoading(false);
-        if (isUnauthorizedDomainAuthError(redirectDetails.code)) {
-          setToastNotice(getFriendlyAuthMaintenanceToast(uiLang));
-          return;
-        }
-        setErrorMsg(
-          isFa
-            ? 'امکان انتقال به درگاه ورود گوگل در این مرورگر وجود ندارد. لطفاً با نام کاربری وارد شوید.'
-            : 'Unable to redirect to Google sign-in in this browser. Please sign in with credentials.'
-        );
-        return;
-      }
-    }
-
     try {
-      const credential = await signInWithPopup(
-        auth,
-        googleAuthProvider,
-        browserPopupRedirectResolver
+      const result = await authenticateWithGoogleOAuth();
+
+      if (result.status === 'redirecting') {
+        const notice = getLocalizedAuthErrorMessage(
+          result.errorCode || 'auth/popup-blocked',
+          uiLang
+        );
+        setToastNotice(notice.message);
+        return;
+      }
+
+      if (result.status === 'authenticated' && result.user) {
+        await completeBackendGoogleProvisioning(result.user);
+        return;
+      }
+
+      if (result.status === 'cancelled') {
+        const notice = getLocalizedAuthErrorMessage(
+          result.errorCode || 'auth/popup-closed-by-user',
+          uiLang
+        );
+        setErrorMsg(null);
+        setToastNotice(notice.message);
+        return;
+      }
+
+      const localized = getLocalizedAuthErrorMessage(
+        result.errorCode || 'auth/unknown',
+        uiLang
       );
-      const fbUser = credential.user;
-      const idToken = await fbUser.getIdToken();
-      const email = (fbUser.email || '').trim().toLowerCase();
-      const fullName =
-        (fbUser.displayName || '').trim() ||
-        (email ? email.split('@')[0] : 'Google User');
-
-      await completeBackendGoogleProvisioning({
-        uid: fbUser.uid,
-        email,
-        fullName,
-        photoUrl: fbUser.photoURL || undefined,
-        idToken,
-      });
-    } catch (popupErr) {
-      const details = extractFirebaseAuthError(popupErr);
-
-      // 1. User closed or cancelled the popup window -> keep UI state completely clean
-      if (isUserCancelledAuthError(details.code)) {
-        console.info(
-          `[Promptron AuthModal] Google sign-in popup closed by user (${details.code}).`
-        );
+      if (localized.isToast) {
         setErrorMsg(null);
-        return;
+        setToastNotice(localized.message);
+      } else {
+        setErrorMsg(localized.message);
       }
-
-      // 2. Unregistered domain (`auth/unauthorized-domain`) -> show friendly toast notification instead of red inline block
-      if (isUnauthorizedDomainAuthError(details.code)) {
-        console.warn(
-          '[Promptron AuthModal] Domain not registered in Firebase Console (auth/unauthorized-domain). Showing maintenance toast.'
-        );
-        setErrorMsg(null);
-        setToastNotice(getFriendlyAuthMaintenanceToast(uiLang));
-        return;
-      }
-
-      // 3. Popup blocked or unsupported environment -> automatically fall back to `signInWithRedirect`
-      if (shouldFallbackToRedirect(details.code)) {
-        try {
-          console.info(
-            `[Promptron AuthModal] Popup blocked or unsupported (${details.code}). Falling back to signInWithRedirect...`
-          );
-          await signInWithRedirect(
-            auth,
-            googleAuthProvider,
-            browserPopupRedirectResolver
-          );
-          return;
-        } catch (redirectErr) {
-          const redirectDetails = extractFirebaseAuthError(redirectErr);
-          if (isUnauthorizedDomainAuthError(redirectDetails.code)) {
-            setErrorMsg(null);
-            setToastNotice(getFriendlyAuthMaintenanceToast(uiLang));
-            return;
-          }
-          if (!isUserCancelledAuthError(redirectDetails.code)) {
-            setErrorMsg(
-              isFa
-                ? 'امکان باز کردن پنجره یا انتقال به درگاه گوگل وجود ندارد. لطفاً با نام کاربری وارد شوید.'
-                : 'Unable to complete Google sign-in redirect. Please sign in with credentials.'
-            );
-          }
-          return;
-        }
-      }
-
-      // 4. Other network or unexpected auth error
-      if (details.code === 'auth/network-request-failed') {
-        setErrorMsg(
-          isFa
-            ? 'ارتباط شبکه با سرویس احراز هویت گوگل برقرار نشد. لطفاً اتصال اینترنت خود را بررسی کنید.'
-            : 'Network connection to Google Authentication failed. Please check your internet connection.'
-        );
-        return;
-      }
-
-      console.warn('[Promptron AuthModal] Google OAuth warning:', details);
+    } catch (err) {
+      console.error('[Promptron AuthModal] Google OAuth backend sync failed:', err);
       setErrorMsg(
-        isFa
-          ? 'خطا در ارتباط با سرویس احراز هویت گوگل. لطفاً چند لحظه دیگر مجدداً تلاش کنید.'
-          : 'Google authentication is temporarily unavailable. Please try again shortly.'
+        err instanceof Error && err.message
+          ? err.message
+          : isFa
+          ? 'خطا در تکمیل ورود با حساب گوگل. لطفاً مجدداً تلاش کنید.'
+          : 'Failed to complete Google sign-in. Please try again.'
       );
     } finally {
       setGoogleLoading(false);
@@ -456,7 +379,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       data-testid="google-oauth-button"
       disabled={googleLoading}
       onClick={handleGoogleOAuthClick}
-      className="w-full py-2.5 px-4 rounded-2xl bg-white dark:bg-gray-800 hover:bg-[#F8FAFD] dark:hover:bg-gray-700 border border-[#CBD5E1] dark:border-gray-700 hover:border-[#0F172A] dark:hover:border-white text-xs sm:text-sm font-bold text-[#0F172A] dark:text-white flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-60"
+      className="w-full min-h-[44px] py-2.5 px-4 rounded-2xl bg-white dark:bg-gray-800 hover:bg-[#F8FAFD] dark:hover:bg-gray-700 border border-[#CBD5E1] dark:border-gray-700 hover:border-[#0F172A] dark:hover:border-white text-xs sm:text-sm font-bold text-[#0F172A] dark:text-white flex items-center justify-center gap-2.5 transition-all cursor-pointer disabled:opacity-60"
     >
       {googleLoading ? (
         <Loader2 className="w-4 h-4 animate-spin text-[#0F172A] dark:text-white" />
@@ -481,16 +404,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </svg>
       )}
       <span>
-        {isFa
-          ? 'ورود امن با حساب گوگل (Google OAuth)'
-          : 'Continue with Google'}
+        {isFa ? 'ورود با گوگل' : 'Continue with Google'}
       </span>
     </button>
   );
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -503,29 +424,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           role="status"
           aria-live="polite"
           data-testid="oauth-maintenance-toast"
-          className="fixed top-5 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-60 max-w-md w-full bg-[#0F172A] dark:bg-gray-800 text-white border border-slate-700/80 rounded-2xl px-4 py-3 shadow-xl flex items-center justify-between gap-3 transition-all"
+          className="fixed top-4 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-[70] max-w-[calc(100vw-1.5rem)] sm:max-w-md w-full bg-[#0F172A] dark:bg-gray-800 text-white border border-slate-700/80 rounded-2xl px-4 py-3 shadow-xl flex items-center justify-between gap-3 transition-all"
         >
-          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium leading-relaxed">
+          <div className="flex items-center gap-2.5 text-xs sm:text-sm font-medium leading-relaxed min-w-0">
             <Info className="w-4 h-4 text-sky-400 shrink-0" />
-            <span>{toastNotice}</span>
+            <span className="min-w-0 break-words">{toastNotice}</span>
           </div>
           <button
             type="button"
             onClick={() => setToastNotice(null)}
             aria-label={isFa ? 'بستن اعلان' : 'Dismiss notification'}
-            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 sm:p-8 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow relative my-auto">
+      <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-8 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow relative my-auto">
         <button
           type="button"
           onClick={onClose}
           aria-label={isFa ? 'بستن پنجره' : 'Close'}
-          className="p-2 rounded-full hover:bg-[#F1F3F4] dark:hover:bg-gray-800 text-[#5F6368] dark:text-gray-400 transition-colors cursor-pointer absolute top-4 end-4"
+          className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 rounded-full hover:bg-[#F1F3F4] dark:hover:bg-gray-800 text-[#5F6368] dark:text-gray-400 transition-colors cursor-pointer absolute top-3 end-3 sm:top-4 sm:end-4 inline-flex items-center justify-center"
         >
           <X className="w-5 h-5" />
         </button>
@@ -546,28 +467,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <h2 className="font-display text-lg sm:text-xl font-bold text-[#0F172A] dark:text-white">
             {tab === 'login'
               ? isFa
-                ? 'ورود به حساب کاربری Promptron'
+                ? 'ورود به Promptron'
                 : 'Sign In to Promptron'
               : tab === 'signup'
               ? isFa
-                ? 'ایجاد حساب کاربری جدید'
-                : 'Create Your Account'
+                ? 'ساخت حساب کاربری'
+                : 'Create Account'
               : isFa
               ? 'بازیابی رمز عبور'
-              : 'Password Recovery'}
+              : 'Reset Password'}
           </h2>
           <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-1">
             {tab === 'login'
               ? isFa
-                ? 'با درگاه رسمی گوگل یا نام کاربری خود وارد پلتفرم شوید.'
-                : 'Sign in with Google OAuth or your credentials.'
+                ? 'با گوگل یا نام کاربری وارد شوید.'
+                : 'Sign in with Google or your credentials.'
               : tab === 'signup'
               ? isFa
-                ? 'با ثبت‌نام در پرامپترون، ۱۰ توکن رایگان و ۷ روز اعتبار آزمایشی دریافت کنید.'
-                : 'New accounts receive 10 Free Starter Tokens and 7 days trial validity.'
+                ? '۱۰ توکن هدیه + ۷ روز اعتبار رایگان.'
+                : '10 free tokens + 7-day trial included.'
               : isFa
-              ? 'ایمیل یا شماره موبایل ثبت‌شده خود را برای دریافت لینک تغییر رمز وارد کنید.'
-              : 'Enter your registered email or mobile number to reset your password.'}
+              ? 'ایمیل یا موبایل خود را وارد کنید.'
+              : 'Enter your registered email or mobile.'}
           </p>
         </div>
 
@@ -581,13 +502,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 setTab('login');
                 resetMessages();
               }}
-              className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                 tab === 'login'
                   ? 'bg-[#0F172A] text-white dark:bg-white dark:text-[#0F172A] shadow-2xs'
                   : 'text-[#5F6368] dark:text-gray-400 hover:text-[#0F172A] dark:hover:text-white'
               }`}
             >
-              {isFa ? 'ورود به حساب' : 'Sign In'}
+              {isFa ? 'ورود' : 'Sign In'}
             </button>
             <button
               type="button"
@@ -596,13 +517,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 setTab('signup');
                 resetMessages();
               }}
-              className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap ${
                 tab === 'signup'
                   ? 'bg-[#0F172A] text-white dark:bg-white dark:text-[#0F172A] shadow-2xs'
                   : 'text-[#5F6368] dark:text-gray-400 hover:text-[#0F172A] dark:hover:text-white'
               }`}
             >
-              {isFa ? 'ثبت‌نام حساب جدید' : 'Create Account'}
+              {isFa ? 'ثبت‌نام' : 'Sign Up'}
             </button>
           </div>
         )}
@@ -615,7 +536,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <div className="relative flex items-center justify-center my-3">
               <div className="border-t border-[#E8EAED] dark:border-gray-700 w-full" />
               <span className="bg-white dark:bg-gray-900 px-3 text-[11px] text-[#5F6368] dark:text-gray-400 whitespace-nowrap">
-                {isFa ? 'یا ورود با نام کاربری' : 'or sign in with credentials'}
+                {isFa ? 'یا با نام کاربری' : 'or with credentials'}
               </span>
               <div className="border-t border-[#E8EAED] dark:border-gray-700 w-full" />
             </div>
@@ -625,9 +546,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 htmlFor="auth-login-identifier"
                 className="block text-xs font-bold text-[#0F172A] dark:text-gray-200 mb-1.5"
               >
-                {isFa
-                  ? 'نام کاربری، ایمیل یا شماره موبایل'
-                  : 'Username, Email, or Mobile Number'}
+                {isFa ? 'نام کاربری، ایمیل یا موبایل' : 'Username, Email, or Mobile'}
               </label>
               <div className="relative">
                 <User className="w-4 h-4 text-[#5F6368] absolute top-3.5 start-3.5" />
@@ -708,7 +627,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               className="w-full py-3 rounded-2xl bg-[#0F172A] hover:bg-black dark:bg-white dark:hover:bg-gray-100 text-white dark:text-[#0F172A] text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{isFa ? 'ورود به حساب کاربری' : 'Sign In'}</span>
+              <span>{isFa ? 'ورود' : 'Sign In'}</span>
             </button>
           </form>
         )}
@@ -956,9 +875,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               ) : (
                 <CheckCircle2 className="w-4 h-4" />
               )}
-              <span>
-                {isFa ? 'تکمیل ثبت‌نام و ایجاد حساب' : 'Create Account'}
-              </span>
+              <span>{isFa ? 'ایجاد حساب' : 'Create Account'}</span>
             </button>
           </form>
         )}

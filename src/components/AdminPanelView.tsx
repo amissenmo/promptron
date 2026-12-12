@@ -31,6 +31,11 @@ import {
   Terminal,
   Activity,
   RefreshCw,
+  ChevronDown,
+  Loader2,
+  Download,
+  FileType,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   SaasDatabaseState,
@@ -42,11 +47,8 @@ import {
   TicketStatus,
   PlatformSettings,
   PackagePlan,
-  AdminReportCategory,
-  filterAdminReportData,
-  buildReportCsvContent,
-  buildReportPdfContent,
   BlogArticle,
+  AdminAuditLogEntry,
 } from '../utils/saasStore';
 import {
   GeneratedPromptItem,
@@ -56,6 +58,26 @@ import {
   ApiErrorLogEntry,
   sanitizeNoEmojiText,
 } from '../services/PromptGeneratorService';
+import {
+  ADMIN_MODEL_QUICK_SELECTS,
+  AiTierNumber,
+  DEFAULT_GAPGPT_BASE_URL,
+  DEFAULT_TIER_MODELS,
+  GapGptTierTestItemResult,
+  normalizeGapGptBaseUrl,
+} from '../services/aiProvider';
+import {
+  ReportDomainId,
+  ReportDatePreset,
+  computeDatePresetRange,
+  buildEnterpriseReportDataset,
+  generateExcelReportBuffer,
+  generateBrandedPdfBytes,
+  generateBrandedWordBuffer,
+  downloadBinaryFile,
+  getDomainLabel,
+  formatDateTimeDisplay,
+} from '../utils/reportExporter';
 import { JalaliDateTimePicker } from './JalaliDateTimePicker';
 import { AdminBlogCmsModule } from './AdminBlogCmsModule';
 
@@ -79,9 +101,23 @@ interface AdminPanelViewProps {
   selectedTicketIdOverride?: string | null;
   inspectingUserIdOverride?: string | null;
   onClearDeepLink?: () => void;
-  onApproveOrder: (orderId: string) => void;
-  onRejectOrder: (orderId: string, reason: string) => void;
-  onUpdateUserByAdmin: (updatedUser: SaasUser) => void;
+  onApproveOrder: (
+    orderId: string
+  ) => Promise<{ success: boolean; errorFa?: string; errorEn?: string }> | void;
+  onRejectOrder: (
+    orderId: string,
+    reason: string
+  ) => Promise<{ success: boolean; errorFa?: string; errorEn?: string }> | void;
+  onUpdateUserByAdmin: (
+    updatedUser: SaasUser
+  ) =>
+    | Promise<{
+        success: boolean;
+        user?: SaasUser;
+        errorFa?: string;
+        errorEn?: string;
+      }>
+    | void;
   onToggleBanUser: (userId: string, nextStatus: 'active' | 'banned') => void;
   onDeleteUserByAdmin: (userId: string) => void;
   onAdminReplyTicket: (params: {
@@ -147,6 +183,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 }) => {
   const isFa = uiLang === 'fa';
   const [activeModule, setActiveModule] = useState<AdminModuleId>('overview');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
 
   const formatNum = (n: number) =>
     isFa ? n.toLocaleString('fa-IR') : n.toLocaleString('en-US');
@@ -158,15 +195,21 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [inspectUserPromptSearch, setInspectUserPromptSearch] = useState('');
   const [tokenDeltaInput, setTokenDeltaInput] = useState<number>(50);
   const [daysDeltaInput, setDaysDeltaInput] = useState<number>(30);
+  const [savingUser, setSavingUser] = useState<boolean>(false);
+  const [editUserError, setEditUserError] = useState<string | null>(null);
 
   // Module 3: Orders Filter & Reject Reason State
   const [orderStatusFilter, setOrderStatusFilter] = useState<
     'all' | 'pending' | 'approved' | 'rejected'
   >('all');
   const [rejectingOrderId, setRejectingOrderId] = useState<string | null>(null);
-  const [rejectReasonText, setRejectReasonText] = useState(
-    'شماره پیگیری نامعتبر است یا تصویر فیش واریزی ناخوانا می‌باشد.'
+  const [rejectReasonText, setRejectReasonText] = useState(() =>
+    isFa
+      ? 'شماره پیگیری نامعتبر است یا تصویر فیش واریزی ناخوانا می‌باشد.'
+      : 'Tracking code is invalid or the uploaded transfer receipt image is unreadable.'
   );
+  const [processingOrderId, setProcessingOrderId] = useState<string | null>(null);
+  const [orderActionError, setOrderActionError] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<string | null>(null);
 
   // Module 4: Tickets Filter & Admin Reply State
@@ -192,13 +235,42 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   // Module 5: Prompts Monitoring State
   const [promptSearch, setPromptSearch] = useState('');
 
-  // Module 6: Reports, Exports & Data Purging State
-  const [reportCategory, setReportCategory] =
-    useState<AdminReportCategory>('orders');
+  // Module 6: Enterprise Multi-Domain Reporting, Exports (.xlsx / .pdf / .docx) & Data Purging State
+  const [reportDomain, setReportDomain] = useState<ReportDomainId>('overview');
+  const [reportPreset, setReportPreset] = useState<ReportDatePreset | 'custom'>('last30');
+  const [reportFromIso, setReportFromIso] = useState<string>(() =>
+    computeDatePresetRange('last30', new Date(), uiLang).fromIso
+  );
+  const [reportToIso, setReportToIso] = useState<string>(() =>
+    computeDatePresetRange('last30', new Date(), uiLang).toIso
+  );
+  const [reportFromLabel, setReportFromLabel] = useState<string>(() =>
+    computeDatePresetRange('last30', new Date(), uiLang).fromLabel
+  );
+  const [reportToLabel, setReportToLabel] = useState<string>(() =>
+    computeDatePresetRange('last30', new Date(), uiLang).toLabel
+  );
   const [reportStatusFilter, setReportStatusFilter] = useState<string>('all');
-  const [reportFromDate, setReportFromDate] = useState<string>('۱۴۰۵/۰۷/۰۱');
-  const [reportToDate, setReportToDate] = useState<string>('۱۴۰۵/۰۷/۳۰');
+  const [reportPackageOrTierFilter, setReportPackageOrTierFilter] =
+    useState<string>('all');
+  const [reportSearchKeyword, setReportSearchKeyword] = useState<string>('');
+  const [reportCustomTitle, setReportCustomTitle] = useState<string>('');
+  const [reportTeamSubtitle, setReportTeamSubtitle] = useState<string>('');
+  const [reportExecutiveNote, setReportExecutiveNote] = useState<string>('');
+  const [reportAuditLogs, setReportAuditLogs] = useState<AdminAuditLogEntry[]>(
+    () => db.auditLogs || []
+  );
+  const [reportLoadingLive, setReportLoadingLive] = useState<boolean>(false);
+  const [reportExportingFormat, setReportExportingFormat] = useState<
+    'xlsx' | 'pdf' | 'docx' | null
+  >(null);
+  const [reportLastSyncedAt, setReportLastSyncedAt] = useState<string | null>(
+    null
+  );
   const [exportStatusBanner, setExportStatusBanner] = useState<string | null>(
+    null
+  );
+  const [exportErrorBanner, setExportErrorBanner] = useState<string | null>(
     null
   );
   const [purgeClosedTickets, setPurgeClosedTickets] = useState(true);
@@ -212,6 +284,347 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   );
   const [packagesForm, setPackagesForm] = useState<PackagePlan[]>(db.packages);
   const [settingsSavedBanner, setSettingsSavedBanner] = useState(false);
+
+  // Module 7B: GapGPT AI Engine & Model Routing State (server-persisted, masked key only)
+  const [aiBaseUrl, setAiBaseUrl] = useState<string>(DEFAULT_GAPGPT_BASE_URL);
+  const [aiApiKeyInput, setAiApiKeyInput] = useState<string>('');
+  const [aiHasApiKey, setAiHasApiKey] = useState<boolean>(false);
+  const [aiApiKeyMasked, setAiApiKeyMasked] = useState<string | null>(null);
+  const [aiTier1Model, setAiTier1Model] = useState<string>(DEFAULT_TIER_MODELS[1]);
+  const [aiTier2Model, setAiTier2Model] = useState<string>(DEFAULT_TIER_MODELS[2]);
+  const [aiTier3Model, setAiTier3Model] = useState<string>(DEFAULT_TIER_MODELS[3]);
+  const [aiConfigLoading, setAiConfigLoading] = useState<boolean>(false);
+  const [aiConfigSaving, setAiConfigSaving] = useState<boolean>(false);
+  const [aiConfigTestingAll, setAiConfigTestingAll] = useState<boolean>(false);
+  const [aiTierTesting, setAiTierTesting] = useState<Record<AiTierNumber, boolean>>({
+    1: false,
+    2: false,
+    3: false,
+  });
+  const [aiTierResults, setAiTierResults] = useState<
+    Record<AiTierNumber, GapGptTierTestItemResult | null>
+  >({
+    1: null,
+    2: null,
+    3: null,
+  });
+  const [aiConfigSaveStatus, setAiConfigSaveStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [aiConfigTestResult, setAiConfigTestResult] = useState<{
+    ok: boolean;
+    partialSuccess?: boolean;
+    mode: 'single' | 'all';
+    status: number;
+    statusText: string;
+    model: string;
+    baseUrl: string;
+    testedAt: string;
+    latencyMs: number;
+    messageFa: string;
+    messageEn: string;
+  } | null>(null);
+
+  const getAdminAuthHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    try {
+      const token =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem('promptron_session_token')
+          : null;
+      if (token && token.trim()) {
+        headers.Authorization = `Bearer ${token.trim()}`;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return headers;
+  };
+
+  const fetchAdminAiConfig = async () => {
+    setAiConfigLoading(true);
+    try {
+      const res = await fetch('/api/admin/ai-config', {
+        method: 'GET',
+        headers: getAdminAuthHeaders(),
+        credentials: 'include',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const cfg = data?.config;
+        if (cfg) {
+          setAiBaseUrl(normalizeGapGptBaseUrl(String(cfg.baseUrl || DEFAULT_GAPGPT_BASE_URL)));
+          setAiHasApiKey(Boolean(cfg.hasApiKey));
+          setAiApiKeyMasked(cfg.apiKeyMasked || null);
+          setAiTier1Model(String(cfg.tier1Model || DEFAULT_TIER_MODELS[1]));
+          setAiTier2Model(String(cfg.tier2Model || DEFAULT_TIER_MODELS[2]));
+          setAiTier3Model(String(cfg.tier3Model || DEFAULT_TIER_MODELS[3]));
+        }
+      }
+    } catch {
+      // ignore offline
+    } finally {
+      setAiConfigLoading(false);
+    }
+  };
+
+  const handleSaveAiConfig = async () => {
+    setAiConfigSaving(true);
+    setAiConfigSaveStatus(null);
+    try {
+      const normalizedDraftUrl = normalizeGapGptBaseUrl(
+        aiBaseUrl.trim() || DEFAULT_GAPGPT_BASE_URL
+      );
+      const payload: Record<string, unknown> = {
+        baseUrl: normalizedDraftUrl,
+        tier1Model: aiTier1Model.trim() || DEFAULT_TIER_MODELS[1],
+        tier2Model: aiTier2Model.trim() || DEFAULT_TIER_MODELS[2],
+        tier3Model: aiTier3Model.trim() || DEFAULT_TIER_MODELS[3],
+      };
+      if (aiApiKeyInput.trim()) {
+        payload.apiKey = aiApiKeyInput.trim();
+      }
+      const res = await fetch('/api/admin/ai-config', {
+        method: 'PUT',
+        headers: getAdminAuthHeaders(),
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setAiConfigSaveStatus({
+          ok: false,
+          message:
+            (isFa ? data?.errorFa : data?.errorEn) ||
+            (isFa
+              ? 'ذخیره تنظیمات هوش مصنوعی ناموفق بود.'
+              : 'Failed to save AI configuration.'),
+        });
+        return;
+      }
+      if (data.config) {
+        setAiBaseUrl(normalizeGapGptBaseUrl(String(data.config.baseUrl || DEFAULT_GAPGPT_BASE_URL)));
+        setAiHasApiKey(Boolean(data.config.hasApiKey));
+        setAiApiKeyMasked(data.config.apiKeyMasked || null);
+        setAiTier1Model(String(data.config.tier1Model || DEFAULT_TIER_MODELS[1]));
+        setAiTier2Model(String(data.config.tier2Model || DEFAULT_TIER_MODELS[2]));
+        setAiTier3Model(String(data.config.tier3Model || DEFAULT_TIER_MODELS[3]));
+      }
+      setAiApiKeyInput('');
+      setAiConfigSaveStatus({
+        ok: true,
+        message: isFa
+          ? 'تنظیمات GapGPT و مدل‌های سه‌سطحی با موفقیت در سرور ذخیره شد.'
+          : 'GapGPT settings and 3-tier models saved securely on server.',
+      });
+    } catch {
+      setAiConfigSaveStatus({
+        ok: false,
+        message: isFa
+          ? 'خطای ارتباط با سرور هنگام ذخیره تنظیمات هوش مصنوعی.'
+          : 'Network error while saving AI configuration.',
+      });
+    } finally {
+      setAiConfigSaving(false);
+    }
+  };
+
+  const handleTestSingleTierModel = async (tier: AiTierNumber) => {
+    const modelForTier =
+      tier === 1
+        ? aiTier1Model.trim() || DEFAULT_TIER_MODELS[1]
+        : tier === 2
+        ? aiTier2Model.trim() || DEFAULT_TIER_MODELS[2]
+        : aiTier3Model.trim() || DEFAULT_TIER_MODELS[3];
+    const draftBaseUrl = aiBaseUrl.trim() || DEFAULT_GAPGPT_BASE_URL;
+
+    setAiTierTesting((prev) => ({ ...prev, [tier]: true }));
+    try {
+      const res = await fetch('/api/admin/ai-config/test', {
+        method: 'POST',
+        headers: getAdminAuthHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({
+          mode: 'single',
+          tier,
+          model: modelForTier,
+          baseUrl: draftBaseUrl,
+          apiKey: aiApiKeyInput.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const item: GapGptTierTestItemResult =
+        Array.isArray(data?.results) && data.results[0]
+          ? data.results[0]
+          : {
+              tier,
+              model: String(data?.model || modelForTier),
+              ok: Boolean(data?.ok),
+              status: Number(data?.status || res.status || 0),
+              latencyMs: Number(data?.latencyMs || 0),
+              error: data?.errorEn || data?.messageEn,
+              errorFa: data?.errorFa || data?.messageFa,
+              errorEn: data?.errorEn || data?.messageEn,
+              messageFa: String(data?.messageFa || 'تست مدل انجام شد.'),
+              messageEn: String(data?.messageEn || 'Model test completed.'),
+            };
+
+      if (data?.baseUrl && typeof data.baseUrl === 'string') {
+        setAiBaseUrl(normalizeGapGptBaseUrl(data.baseUrl));
+      }
+
+      setAiTierResults((prev) => ({ ...prev, [tier]: item }));
+    } catch {
+      setAiTierResults((prev) => ({
+        ...prev,
+        [tier]: {
+          tier,
+          model: modelForTier,
+          ok: false,
+          status: 0,
+          latencyMs: 0,
+          error: 'Network error',
+          errorFa: 'خطای شبکه',
+          errorEn: 'Network error',
+          messageFa: 'برقراری ارتباط با سرور ناموفق بود.',
+          messageEn: 'Failed to reach server.',
+        },
+      }));
+    } finally {
+      setAiTierTesting((prev) => ({ ...prev, [tier]: false }));
+      fetchSystemLogs();
+    }
+  };
+
+  const handleTestAllGapGptModels = async () => {
+    const draftBaseUrl = aiBaseUrl.trim() || DEFAULT_GAPGPT_BASE_URL;
+    const t1 = aiTier1Model.trim() || DEFAULT_TIER_MODELS[1];
+    const t2 = aiTier2Model.trim() || DEFAULT_TIER_MODELS[2];
+    const t3 = aiTier3Model.trim() || DEFAULT_TIER_MODELS[3];
+
+    setAiConfigTestingAll(true);
+    setAiTierTesting({ 1: true, 2: true, 3: true });
+    setAiConfigTestResult(null);
+
+    try {
+      const res = await fetch('/api/admin/ai-config/test', {
+        method: 'POST',
+        headers: getAdminAuthHeaders(),
+        credentials: 'include',
+        body: JSON.stringify({
+          mode: 'all',
+          baseUrl: draftBaseUrl,
+          apiKey: aiApiKeyInput.trim() || undefined,
+          models: {
+            tier1: t1,
+            tier2: t2,
+            tier3: t3,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const testedAt = String(data?.testedAt || new Date().toISOString());
+      const resolvedBaseUrl = normalizeGapGptBaseUrl(
+        String(data?.baseUrl || draftBaseUrl)
+      );
+      setAiBaseUrl(resolvedBaseUrl);
+
+      if (Array.isArray(data?.results) && data.results.length > 0) {
+        const nextMap: Record<AiTierNumber, GapGptTierTestItemResult | null> = {
+          1: null,
+          2: null,
+          3: null,
+        };
+        for (const r of data.results as GapGptTierTestItemResult[]) {
+          const tierNum: AiTierNumber =
+            r.tier === 2 ? 2 : r.tier === 3 ? 3 : 1;
+          nextMap[tierNum] = r;
+        }
+        setAiTierResults((prev) => ({
+          1: nextMap[1] || prev[1],
+          2: nextMap[2] || prev[2],
+          3: nextMap[3] || prev[3],
+        }));
+      } else {
+        const fallbackErrFa =
+          data?.messageFa || data?.errorFa || 'خطا در تست اتصال';
+        const fallbackErrEn =
+          data?.messageEn || data?.errorEn || 'Connection test failed';
+        const statusNum = Number(data?.status || res.status || 400);
+        setAiTierResults({
+          1: {
+            tier: 1,
+            model: t1,
+            ok: false,
+            status: statusNum,
+            latencyMs: 0,
+            errorFa: fallbackErrFa,
+            errorEn: fallbackErrEn,
+            messageFa: fallbackErrFa,
+            messageEn: fallbackErrEn,
+          },
+          2: {
+            tier: 2,
+            model: t2,
+            ok: false,
+            status: statusNum,
+            latencyMs: 0,
+            errorFa: fallbackErrFa,
+            errorEn: fallbackErrEn,
+            messageFa: fallbackErrFa,
+            messageEn: fallbackErrEn,
+          },
+          3: {
+            tier: 3,
+            model: t3,
+            ok: false,
+            status: statusNum,
+            latencyMs: 0,
+            errorFa: fallbackErrFa,
+            errorEn: fallbackErrEn,
+            messageFa: fallbackErrFa,
+            messageEn: fallbackErrEn,
+          },
+        });
+      }
+
+      setAiConfigTestResult({
+        ok: Boolean(data?.success ?? data?.ok),
+        partialSuccess: Boolean(data?.partialSuccess),
+        mode: 'all',
+        status: Number(data?.status || res.status || 0),
+        statusText: String(data?.statusText || ''),
+        model: `${t1}, ${t2}, ${t3}`,
+        baseUrl: resolvedBaseUrl,
+        testedAt,
+        latencyMs: Number(data?.latencyMs || 0),
+        messageFa: String(data?.messageFa || 'تست هر ۳ مدل انجام شد.'),
+        messageEn: String(data?.messageEn || 'All 3 models tested.'),
+      });
+    } catch {
+      const nowIso = new Date().toISOString();
+      setAiConfigTestResult({
+        ok: false,
+        partialSuccess: false,
+        mode: 'all',
+        status: 0,
+        statusText: 'Network Error',
+        model: `${t1}, ${t2}, ${t3}`,
+        baseUrl: normalizeGapGptBaseUrl(draftBaseUrl),
+        testedAt: nowIso,
+        latencyMs: 0,
+        messageFa: 'برقراری ارتباط با سرور برای تست GapGPT ناموفق بود.',
+        messageEn: 'Failed to reach server for GapGPT connection test.',
+      });
+    } finally {
+      setAiConfigTestingAll(false);
+      setAiTierTesting({ 1: false, 2: false, 3: false });
+      fetchSystemLogs();
+    }
+  };
 
   // Module 8: Enterprise System Logs & 1-Token Health Check State
   const [systemLogs, setSystemLogs] = useState<ApiErrorLogEntry[]>([]);
@@ -243,9 +656,66 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     }
   };
 
+  const fetchLiveReportSnapshot = async () => {
+    setReportLoadingLive(true);
+    try {
+      const res = await fetch('/api/admin/reports', {
+        method: 'GET',
+        headers: getAdminAuthHeaders(),
+        credentials: 'include',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.auditLogs)) {
+          setReportAuditLogs(data.auditLogs);
+        }
+        if (Array.isArray(data?.apiErrorLogs)) {
+          setSystemLogs(data.apiErrorLogs);
+        }
+        setReportLastSyncedAt(
+          formatDateTimeDisplay(new Date(), uiLang, true)
+        );
+      }
+    } catch {
+      // keep local synced state on network hiccup
+    } finally {
+      setReportLoadingLive(false);
+    }
+  };
+
   useEffect(() => {
     fetchSystemLogs();
+    fetchAdminAiConfig();
   }, []);
+
+  useEffect(() => {
+    if (activeModule === 'settings') {
+      fetchAdminAiConfig();
+    } else if (activeModule === 'reports') {
+      fetchLiveReportSnapshot();
+    }
+  }, [activeModule]);
+
+  useEffect(() => {
+    if (Array.isArray(db.auditLogs) && db.auditLogs.length > 0) {
+      setReportAuditLogs(db.auditLogs);
+    }
+  }, [db.auditLogs]);
+
+  useEffect(() => {
+    if (reportFromIso) {
+      const d = new Date(reportFromIso);
+      if (!Number.isNaN(d.getTime())) {
+        setReportFromLabel(formatDateTimeDisplay(d, uiLang, true));
+      }
+    }
+    if (reportToIso) {
+      const d = new Date(reportToIso);
+      if (!Number.isNaN(d.getTime())) {
+        setReportToLabel(formatDateTimeDisplay(d, uiLang, true));
+      }
+    }
+  }, [uiLang]);
 
   const handleClearSystemLogs = async () => {
     try {
@@ -260,18 +730,19 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
   const handleRunOneTokenHealthCheck = async () => {
     setHealthCheckRunning(true);
+    const activeModel = aiTier1Model.trim() || DEFAULT_TIER_MODELS[1];
     try {
       const res = await fetch('/api/health/llm', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: 'gemini-2.0-flash' }),
+        body: JSON.stringify({ model: activeModel }),
       });
       if (res.ok) {
         const data = await res.json();
         setHealthCheckResult({
           ok: Boolean(data.ok),
           provider: String(data.provider || 'gapgpt'),
-          model: String(data.model || 'gemini-2.0-flash'),
+          model: String(data.model || activeModel),
           latencyMs: Number(data.latencyMs || 18),
           tokensConsumed: Number(data.tokensConsumed ?? 1),
           statusMessage: sanitizeNoEmojiText(
@@ -286,7 +757,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       setHealthCheckResult({
         ok: false,
         provider: 'gapgpt',
-        model: 'gemini-2.0-flash',
+        model: activeModel,
         latencyMs: 0,
         tokensConsumed: 0,
         statusMessage: 'Connection check failed. Inspect System Logs below.',
@@ -343,66 +814,66 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   }[] = [
     {
       id: 'overview',
-      labelFa: 'پیشخوان و آمار کلان',
-      labelEn: 'Overview & KPIs',
-      icon: <LayoutDashboard className="w-4 h-4" />,
+      labelFa: 'پیشخوان',
+      labelEn: 'Dashboard',
+      icon: <LayoutDashboard className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'users',
-      labelFa: 'مدیریت کاربران و اعتبارها',
-      labelEn: 'Users & Moderation',
-      icon: <Users className="w-4 h-4" />,
+      labelFa: 'کاربران و اعتبار',
+      labelEn: 'Users & Credits',
+      icon: <Users className="w-4 h-4 shrink-0" />,
       badge: db.users.length,
     },
     {
       id: 'orders',
-      labelFa: 'بررسی فیش‌ها و تایید خرید',
-      labelEn: 'Payment Receipts',
-      icon: <CreditCard className="w-4 h-4" />,
+      labelFa: 'فیش‌های پرداختی',
+      labelEn: 'Receipts',
+      icon: <CreditCard className="w-4 h-4 shrink-0" />,
       badge: pendingOrdersCount,
       urgent: pendingOrdersCount > 0,
     },
     {
       id: 'tickets',
-      labelFa: 'مرکز مدیریت تیکت‌ها',
-      labelEn: 'Support Tickets',
-      icon: <MessageSquare className="w-4 h-4" />,
+      labelFa: 'تیکت‌ها',
+      labelEn: 'Tickets',
+      icon: <MessageSquare className="w-4 h-4 shrink-0" />,
       badge: openTicketsCount,
       urgent: openTicketsCount > 0,
     },
     {
       id: 'prompts',
-      labelFa: 'مانیتورینگ پرامپت‌ها',
-      labelEn: 'Prompts Monitor',
-      icon: <Sparkles className="w-4 h-4" />,
+      labelFa: 'پرامپت‌ها',
+      labelEn: 'Prompts',
+      icon: <Sparkles className="w-4 h-4 shrink-0" />,
       badge: allPrompts.length,
     },
     {
       id: 'blog',
-      labelFa: 'مقالات و وبلاگ',
-      labelEn: 'Blog & CMS',
-      icon: <FileText className="w-4 h-4" />,
+      labelFa: 'وبلاگ',
+      labelEn: 'Blog',
+      icon: <FileText className="w-4 h-4 shrink-0" />,
       badge: (db.articles || []).length,
     },
     {
       id: 'reports',
-      labelFa: 'گزارش‌گیری و خروجی',
-      labelEn: 'Reports & Exports',
-      icon: <BarChart3 className="w-4 h-4" />,
+      labelFa: 'گزارش‌ها',
+      labelEn: 'Reports',
+      icon: <BarChart3 className="w-4 h-4 shrink-0" />,
     },
     {
       id: 'logs',
-      labelFa: 'گزارش خطاها و لاگ سیستم',
+      labelFa: 'لاگ سیستم',
       labelEn: 'System Logs',
-      icon: <Terminal className="w-4 h-4" />,
+      icon: <Terminal className="w-4 h-4 shrink-0" />,
       badge: systemLogs.length,
       urgent: systemLogs.length > 0,
     },
     {
       id: 'settings',
-      labelFa: 'تنظیمات ادمین و پلتفرم',
-      labelEn: 'Admin & System Settings',
-      icon: <Settings className="w-4 h-4" />,
+      labelFa: 'تنظیمات',
+      labelEn: 'Settings',
+      icon: <Settings className="w-4 h-4 shrink-0" />,
     },
   ];
 
@@ -458,71 +929,200 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     filteredTickets[0] ||
     null;
 
-  // Filtered report rows for Module 6
-  const filteredReportResult = filterAdminReportData(db, {
-    reportCategory,
-    statusFilter: reportStatusFilter,
-    fromDate: reportFromDate,
-    toDate: reportToDate,
+  // Module 2 & 3 Async Persisted Handlers
+  const handleSaveEditedUser = async () => {
+    if (!editingUser || savingUser) return;
+    setSavingUser(true);
+    setEditUserError(null);
+    try {
+      const res = await onUpdateUserByAdmin(editingUser);
+      if (res && !res.success) {
+        setEditUserError(
+          isFa
+            ? res.errorFa || 'ذخیره تغییرات کاربر ناموفق بود.'
+            : res.errorEn || 'Failed to persist user changes.'
+        );
+        return;
+      }
+      setEditingUser(null);
+    } catch {
+      setEditUserError(
+        isFa
+          ? 'خطای ارتباط با سرور هنگام ذخیره اطلاعات کاربر.'
+          : 'Network error while saving user updates.'
+      );
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleApproveOrderAction = async (orderId: string) => {
+    if (processingOrderId) return;
+    setProcessingOrderId(orderId);
+    setOrderActionError(null);
+    try {
+      const res = await onApproveOrder(orderId);
+      if (res && !res.success) {
+        setOrderActionError(
+          isFa
+            ? res.errorFa || 'تایید سفارش با خطا مواجه شد.'
+            : res.errorEn || 'Failed to approve payment order.'
+        );
+      }
+    } catch {
+      setOrderActionError(
+        isFa
+          ? 'خطای شبکه هنگام تایید فیش واریزی.'
+          : 'Network error while approving order.'
+      );
+    } finally {
+      setProcessingOrderId(null);
+    }
+  };
+
+  const handleRejectOrderAction = async (orderId: string, reason: string) => {
+    if (processingOrderId) return;
+    setProcessingOrderId(orderId);
+    setOrderActionError(null);
+    try {
+      const res = await onRejectOrder(orderId, reason);
+      if (res && !res.success) {
+        setOrderActionError(
+          isFa
+            ? res.errorFa || 'رد فیش با خطا مواجه شد.'
+            : res.errorEn || 'Failed to reject payment order.'
+        );
+        return;
+      }
+      setRejectingOrderId(null);
+    } catch {
+      setOrderActionError(
+        isFa
+          ? 'خطای شبکه هنگام رد فیش واریزی.'
+          : 'Network error while rejecting order.'
+      );
+    } finally {
+      setProcessingOrderId(null);
+    }
+  };
+
+  // Module 6: Enterprise Multi-Domain Report Builder & Exporters (.xlsx / .pdf / .docx)
+  const applyReportDatePreset = (preset: ReportDatePreset) => {
+    setReportPreset(preset);
+    const range = computeDatePresetRange(preset, new Date(), uiLang);
+    setReportFromIso(range.fromIso);
+    setReportToIso(range.toIso);
+    setReportFromLabel(range.fromLabel);
+    setReportToLabel(range.toLabel);
+  };
+
+  const liveReportDataset = buildEnterpriseReportDataset({
+    db,
+    allPrompts,
+    apiErrorLogs: systemLogs,
+    auditLogs:
+      reportAuditLogs.length > 0 ? reportAuditLogs : db.auditLogs || [],
+    filter: {
+      domain: reportDomain,
+      preset: reportPreset === 'custom' ? undefined : reportPreset,
+      fromIso: reportFromIso || undefined,
+      toIso: reportToIso || undefined,
+      fromLabel: reportFromLabel || undefined,
+      toLabel: reportToLabel || undefined,
+      statusFilter: reportStatusFilter,
+      packageOrTierFilter: reportPackageOrTierFilter,
+      searchKeyword: reportSearchKeyword,
+      customTitle: reportCustomTitle.trim() || undefined,
+      teamSubtitle: reportTeamSubtitle.trim() || undefined,
+      executiveNote: reportExecutiveNote.trim() || undefined,
+      uiLang,
+      generatedBy: db.settings.adminUsername
+        ? `@${db.settings.adminUsername}`
+        : 'Admin',
+    },
   });
 
-  const triggerBlobDownload = (
-    content: string,
-    filename: string,
-    mimeType: string
-  ) => {
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const handleDownloadExcel = async () => {
+    if (reportExportingFormat) return;
+    setReportExportingFormat('xlsx');
+    setExportErrorBanner(null);
+    try {
+      const bytes = await generateExcelReportBuffer(liveReportDataset);
+      const filename = `promptron-${reportDomain}-report.xlsx`;
+      downloadBinaryFile(
+        bytes,
+        filename,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      setExportStatusBanner(
+        isFa
+          ? `فایل اکسل چندبرگی (${filename}) با فرمت‌بندی رسمی آماده و دانلود شد.`
+          : `Styled multi-sheet Excel workbook (${filename}) downloaded successfully.`
+      );
+      setTimeout(() => setExportStatusBanner(null), 5000);
+    } catch (err) {
+      setExportErrorBanner(
+        isFa
+          ? `خطا در ساخت فایل اکسل: ${err instanceof Error ? err.message : 'خطای ناشناخته'}`
+          : `Failed to generate Excel workbook: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setReportExportingFormat(null);
+    }
   };
 
-  const handleDownloadCsv = () => {
-    const csv = buildReportCsvContent({
-      reportCategory,
-      orders: filteredReportResult.orders,
-      users: filteredReportResult.users,
-      tickets: filteredReportResult.tickets,
-    });
-    triggerBlobDownload(
-      csv,
-      `promptron-${reportCategory}-report.csv`,
-      'text/csv;charset=utf-8;'
-    );
-    setExportStatusBanner(
-      isFa
-        ? `فایل اکسل (promptron-${reportCategory}-report.csv) با موفقیت آماده و دانلود شد.`
-        : `Excel CSV file (promptron-${reportCategory}-report.csv) downloaded successfully.`
-    );
-    setTimeout(() => setExportStatusBanner(null), 4000);
+  const handleDownloadPdf = async () => {
+    if (reportExportingFormat) return;
+    setReportExportingFormat('pdf');
+    setExportErrorBanner(null);
+    try {
+      const bytes = await generateBrandedPdfBytes(liveReportDataset);
+      const filename = `promptron-${reportDomain}-report.pdf`;
+      downloadBinaryFile(bytes, filename, 'application/pdf');
+      setExportStatusBanner(
+        isFa
+          ? `گزارش رسمی PDF (${filename}) با طراحی برند پرامپترون دانلود شد.`
+          : `Branded A4 PDF report (${filename}) downloaded successfully.`
+      );
+      setTimeout(() => setExportStatusBanner(null), 5000);
+    } catch (err) {
+      setExportErrorBanner(
+        isFa
+          ? `خطا در ساخت گزارش PDF: ${err instanceof Error ? err.message : 'خطای ناشناخته'}`
+          : `Failed to generate PDF report: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setReportExportingFormat(null);
+    }
   };
 
-  const handleDownloadPdf = () => {
-    const pdfContent = buildReportPdfContent({
-      reportCategory,
-      fromDate: reportFromDate,
-      toDate: reportToDate,
-      statusFilter: reportStatusFilter,
-      orders: filteredReportResult.orders,
-      users: filteredReportResult.users,
-      tickets: filteredReportResult.tickets,
-    });
-    triggerBlobDownload(
-      pdfContent,
-      `promptron-${reportCategory}-report.pdf`,
-      'application/pdf'
-    );
-    setExportStatusBanner(
-      isFa
-        ? `فایل گزارش PDF (promptron-${reportCategory}-report.pdf) با موفقیت آماده و دانلود شد.`
-        : `PDF report (promptron-${reportCategory}-report.pdf) downloaded successfully.`
-    );
-    setTimeout(() => setExportStatusBanner(null), 4000);
+  const handleDownloadWord = async () => {
+    if (reportExportingFormat) return;
+    setReportExportingFormat('docx');
+    setExportErrorBanner(null);
+    try {
+      const bytes = await generateBrandedWordBuffer(liveReportDataset);
+      const filename = `promptron-${reportDomain}-report.docx`;
+      downloadBinaryFile(
+        bytes,
+        filename,
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      setExportStatusBanner(
+        isFa
+          ? `سند رسمی Word (${filename}) با سربرگ و جداول سازمانی دانلود شد.`
+          : `Branded Word document (${filename}) downloaded successfully.`
+      );
+      setTimeout(() => setExportStatusBanner(null), 5000);
+    } catch (err) {
+      setExportErrorBanner(
+        isFa
+          ? `خطا در ساخت سند Word: ${err instanceof Error ? err.message : 'خطای ناشناخته'}`
+          : `Failed to generate Word document: ${err instanceof Error ? err.message : 'Unknown error'}`
+      );
+    } finally {
+      setReportExportingFormat(null);
+    }
   };
 
   return (
@@ -536,9 +1136,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="font-display text-lg sm:text-xl font-bold text-white">
-                {isFa
-                  ? 'کنسول مدیریت جامع (Promptron Admin)'
-                  : 'Promptron Enterprise Admin Console'}
+                {isFa ? 'پنل مدیریت Promptron' : 'Promptron Admin'}
               </h1>
               <span className="text-xs font-mono text-[#93C5FD]">
                 @{db.settings.adminUsername}
@@ -557,13 +1155,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               setActiveModule('orders');
               onClearDeepLink?.();
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1E293B] hover:bg-[#334155] border border-[#334155] text-[#FBBF24] text-xs font-bold transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1E293B] hover:bg-[#334155] border border-[#334155] text-[#FBBF24] text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
           >
-            <CreditCard className="w-3.5 h-3.5" />
+            <CreditCard className="w-3.5 h-3.5 shrink-0" />
             <span>
               {isFa
-                ? `${formatNum(pendingOrdersCount)} فیش در انتظار تایید`
-                : `${pendingOrdersCount} Pending Receipts`}
+                ? `${formatNum(pendingOrdersCount)} فیش جدید`
+                : `${pendingOrdersCount} Pending`}
             </span>
           </button>
           <button
@@ -572,13 +1170,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               setActiveModule('tickets');
               onClearDeepLink?.();
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1E293B] hover:bg-[#334155] border border-[#334155] text-[#60A5FA] text-xs font-bold transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1E293B] hover:bg-[#334155] border border-[#334155] text-[#60A5FA] text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
           >
-            <MessageSquare className="w-3.5 h-3.5" />
+            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
             <span>
               {isFa
                 ? `${formatNum(openTicketsCount)} تیکت باز`
-                : `${openTicketsCount} Open Tickets`}
+                : `${openTicketsCount} Tickets`}
             </span>
           </button>
         </div>
@@ -586,40 +1184,75 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
       {/* Main Layout: Deep-Slate Right Sidebar (RTL) + Full-Width Workspace */}
       <div className="flex flex-col lg:flex-row gap-6 items-start">
-        {/* Deep Slate Admin Sidebar */}
+        {/* Deep Slate Admin Sidebar (Collapsible on Mobile/Tablet < lg, Sticky Full Sidebar on Desktop >= lg) */}
         <aside
           aria-label={isFa ? 'منوی مدیریت ادمین' : 'Admin Sidebar Navigation'}
-          className="w-full lg:w-68 shrink-0 bg-[#0F172A] text-slate-200 rounded-3xl border border-[#1E293B] p-4 lg:sticky lg:top-24"
+          className="w-full lg:w-64 shrink-0 bg-[#0F172A] text-slate-200 rounded-3xl border border-[#1E293B] p-3.5 sm:p-4 lg:sticky lg:top-24"
         >
-          <div className="px-3 py-2 mb-2 border-b border-[#1E293B] text-[11px] font-bold text-slate-400">
-            {isFa ? 'بخش‌های مدیریتی سیستم' : 'Management Modules'}
+          {/* Mobile / Tablet Collapsible Header Bar */}
+          <button
+            type="button"
+            data-testid="admin-sidebar-mobile-toggle"
+            onClick={() => setMobileSidebarOpen((prev) => !prev)}
+            aria-expanded={mobileSidebarOpen}
+            className="lg:hidden w-full min-h-[44px] px-3 py-2 rounded-2xl bg-[#1E293B]/70 hover:bg-[#1E293B] flex items-center justify-between gap-2 text-xs font-bold text-white cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2 whitespace-nowrap">
+              <Shield className="w-4 h-4 text-[#60A5FA] shrink-0" />
+              <span>
+                {(() => {
+                  const activeMod = modules.find((m) => m.id === activeModule);
+                  return activeMod
+                    ? isFa
+                      ? `بخش: ${activeMod.labelFa}`
+                      : `Section: ${activeMod.labelEn}`
+                    : isFa
+                    ? 'بخش‌ها'
+                    : 'Sections';
+                })()}
+              </span>
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-300 shrink-0 transition-transform ${
+                mobileSidebarOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          <div className="hidden lg:block px-3 py-2 mb-2 border-b border-[#1E293B] text-[11px] font-bold text-slate-400">
+            {isFa ? 'بخش‌ها' : 'Sections'}
           </div>
-          <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1.5">
+          <nav
+            data-testid="admin-sidebar-nav"
+            className={`${
+              mobileSidebarOpen ? 'grid mt-2.5' : 'hidden'
+            } lg:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-1.5`}
+          >
             {modules.map((mod) => {
               const isActive = activeModule === mod.id;
               return (
                 <button
                   key={mod.id}
                   type="button"
+                  data-testid={`admin-nav-${mod.id}`}
                   onClick={() => {
                     setActiveModule(mod.id);
+                    setMobileSidebarOpen(false);
                     onClearDeepLink?.();
                   }}
-                  className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`w-full min-h-[44px] lg:min-h-0 flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
                     isActive
                       ? 'bg-[#1A73E8] text-white'
                       : 'text-slate-300 hover:text-white hover:bg-[#1E293B]'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-2.5 truncate">
+                  <span className="inline-flex items-center gap-2.5 whitespace-nowrap">
                     {mod.icon}
-                    <span className="truncate">
-                      {isFa ? mod.labelFa : mod.labelEn}
-                    </span>
+                    <span>{isFa ? mod.labelFa : mod.labelEn}</span>
                   </span>
                   {typeof mod.badge === 'number' && mod.badge > 0 && (
                     <span
-                      className={`text-[11px] font-mono tabular-nums ${
+                      className={`text-[11px] font-mono tabular-nums shrink-0 ${
                         isActive
                           ? 'text-white'
                           : mod.urgent
@@ -649,7 +1282,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               >
                 <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-5">
                   <div className="text-xs font-semibold text-[#5F6368] dark:text-gray-400">
-                    {isFa ? 'کل کاربران ثبت‌نام‌شده' : 'Total Registered Users'}
+                    {isFa ? 'کل کاربران' : 'Total Users'}
                   </div>
                   <div className="font-display text-2xl font-bold text-[#1F1F1F] dark:text-white mt-1.5 tabular-nums">
                     {formatNum(db.users.length)}
@@ -658,7 +1291,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
                 <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-5">
                   <div className="text-xs font-semibold text-[#5F6368] dark:text-gray-400">
-                    {isFa ? 'درآمد تایید شده (تومان)' : 'Approved Revenue (Toman)'}
+                    {isFa ? 'درآمد تاییدشده' : 'Approved Revenue'}
                   </div>
                   <div className="font-display text-xl font-bold text-[#1E8E3E] dark:text-emerald-400 mt-1.5 tabular-nums">
                     {formatNum(totalApprovedRevenue)}{' '}
@@ -673,7 +1306,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   className="bg-white dark:bg-gray-900 rounded-3xl border border-[#FDE293] dark:border-amber-700 m3-card-shadow p-5 cursor-pointer hover:border-[#F9AB00]"
                 >
                   <div className="text-xs font-semibold text-[#B06000] dark:text-amber-300">
-                    {isFa ? 'فیش‌های در انتظار تایید' : 'Pending Payment Receipts'}
+                    {isFa ? 'فیش‌های در انتظار' : 'Pending Receipts'}
                   </div>
                   <div className="font-display text-2xl font-bold text-[#B06000] dark:text-amber-300 mt-1.5 tabular-nums">
                     {formatNum(pendingOrdersCount)}
@@ -685,15 +1318,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   className="bg-white dark:bg-gray-900 rounded-3xl border border-[#D2E3FC] dark:border-blue-800 m3-card-shadow p-5 cursor-pointer hover:border-[#1A73E8]"
                 >
                   <div className="text-xs font-semibold text-[#1A73E8] dark:text-blue-400">
-                    {isFa ? 'تیکت‌های باز پشتیبانی' : 'Open Support Tickets'}
+                    {isFa ? 'تیکت‌های باز' : 'Open Tickets'}
                   </div>
                   <div className="font-display text-2xl font-bold text-[#1A73E8] dark:text-blue-400 mt-1.5 tabular-nums">
                     {formatNum(openTicketsCount)}
                   </div>
                   <div className="text-[11px] text-[#5F6368] dark:text-gray-400 mt-1">
                     {isFa
-                      ? `کل پرامپت‌ها: ${formatNum(allPrompts.length)}`
-                      : `Total Prompts: ${allPrompts.length}`}
+                      ? `پرامپت‌ها: ${formatNum(allPrompts.length)}`
+                      : `Prompts: ${allPrompts.length}`}
                   </div>
                 </div>
               </div>
@@ -702,21 +1335,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <div className="flex items-center gap-2">
-                    <Mail className="w-4 h-4 text-[#1A73E8] dark:text-blue-400" />
+                    <Mail className="w-4 h-4 text-[#1A73E8] dark:text-blue-400 shrink-0" />
                     <h2 className="text-sm sm:text-base font-bold text-[#1F1F1F] dark:text-white">
-                      {isFa
-                        ? `لاگ رویدادها و ایمیل‌های ارسالی به مدیریت (${db.settings.adminNotificationEmail})`
-                        : `System Events & Email Log (${db.settings.adminNotificationEmail})`}
+                      {isFa ? 'لاگ رویدادها و ایمیل‌ها' : 'Events & Email Log'}
                     </h2>
                   </div>
                   <button
                     type="button"
                     onClick={onSendTestAdminEmail}
-                    className="px-3.5 py-1.5 rounded-full bg-[#E8F0FE] dark:bg-blue-950/70 hover:bg-[#D2E3FC] text-[#1A73E8] dark:text-blue-300 text-xs font-bold cursor-pointer"
+                    className="px-3.5 py-1.5 rounded-full bg-[#E8F0FE] dark:bg-blue-950/70 hover:bg-[#D2E3FC] text-[#1A73E8] dark:text-blue-300 text-xs font-bold whitespace-nowrap cursor-pointer"
                   >
-                    {isFa
-                      ? 'ارسال ایمیل تست زنده'
-                      : 'Send Test Notification Email'}
+                    {isFa ? 'ایمیل تست' : 'Test Email'}
                   </button>
                 </div>
 
@@ -757,14 +1386,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-[#1F1F1F] dark:text-white">
-                    {isFa
-                      ? 'مدیریت کامل مشتریان، پرونده جامع کاربر و مسدودسازی'
-                      : 'Customer Management, Detailed Profile & Moderation'}
+                    {isFa ? 'کاربران و اعتبار' : 'Users & Credits'}
                   </h2>
                   <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-0.5">
                     {isFa
-                      ? 'با کلیک روی نام هر کاربر، پرونده جامع او (تاریخچه پرامپت‌ها، فیش‌های مالی، تیکت‌ها و دکمه مسدودسازی) باز می‌شود.'
-                      : 'Click on any user to inspect their prompt history, payment receipts, tickets, and moderation controls.'}
+                      ? 'روی هر کاربر کلیک کنید تا پروفایل، توکن‌ها و دسترسی او باز شود.'
+                      : 'Select any user to inspect history, edit credits, or moderate.'}
                   </p>
                 </div>
 
@@ -776,16 +1403,16 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     onChange={(e) => setUserSearch(e.target.value)}
                     placeholder={
                       isFa
-                        ? 'جستجوی نام، نام کاربری، ایمیل یا موبایل...'
-                        : 'Search name, username, email, phone...'
+                        ? 'جستجوی کاربر، ایمیل یا موبایل...'
+                        : 'Search user, email, phone...'
                     }
                     className="w-full ps-9 pe-4 py-2 rounded-full bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white focus:outline-none focus:border-[#1A73E8]"
                   />
                 </div>
               </div>
 
-              <div className="overflow-x-auto max-h-[540px] rounded-2xl border border-[#E2E8F0] dark:border-gray-700">
-                <table className="w-full text-start border-collapse">
+              <div className="w-full overflow-x-auto max-h-[540px] rounded-2xl border border-[#E2E8F0] dark:border-gray-700">
+                <table className="w-full min-w-[740px] text-start border-collapse">
                   <thead className="sticky top-0 z-10 bg-[#F8FAFD] dark:bg-gray-800">
                     <tr className="border-b border-[#E2E8F0] dark:border-gray-700 text-[11px] font-bold text-[#5F6368] dark:text-gray-300">
                       <th className="py-3.5 px-4 text-start">
@@ -951,7 +1578,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               {/* Detailed User Profile View Modal (Prompt History, Orders/Receipts, Tickets, Ban Control) */}
               {inspectingUser && (
                 <div
-                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 overflow-y-auto"
+                  className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-3 sm:p-4 overflow-y-auto"
                   role="dialog"
                   aria-modal="true"
                   aria-label={
@@ -960,7 +1587,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       : `Detailed Profile: ${inspectingUser.fullName}`
                   }
                 >
-                  <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-4xl w-full p-6 sm:p-7 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow relative my-auto max-h-[90vh] overflow-y-auto space-y-6">
+                  <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-4xl w-full p-5 sm:p-7 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow relative my-auto max-h-[90dvh] overflow-y-auto space-y-6">
                     <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#E2E8F0] dark:border-gray-800">
                       <div>
                         <div className="flex flex-wrap items-center gap-2.5">
@@ -1282,15 +1909,16 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               {/* Admin Action Modal per User (Edit Profile & Credit) */}
               {editingUser && (
                 <div
-                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-4 overflow-y-auto"
+                  className="fixed inset-0 z-[60] flex items-center justify-center bg-black/45 p-3 sm:p-4 overflow-y-auto"
                   role="dialog"
                   aria-modal="true"
                 >
-                  <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-7 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow relative my-auto">
+                  <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-xl w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-7 border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow relative my-auto">
                     <button
                       type="button"
                       onClick={() => setEditingUser(null)}
-                      className="p-2 rounded-full hover:bg-[#F1F3F4] dark:hover:bg-gray-800 text-[#5F6368] dark:text-gray-300 absolute top-4 end-4 cursor-pointer"
+                      aria-label={isFa ? 'بستن' : 'Close'}
+                      className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 rounded-full hover:bg-[#F1F3F4] dark:hover:bg-gray-800 text-[#5F6368] dark:text-gray-300 absolute top-3 end-3 sm:top-4 sm:end-4 inline-flex items-center justify-center cursor-pointer"
                     >
                       <X className="w-5 h-5" />
                     </button>
@@ -1371,21 +1999,122 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                             className="w-full px-3 py-2 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs text-left font-mono text-[#1F1F1F] dark:text-white"
                           />
                         </div>
+                        <div>
+                          <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                            {isFa ? 'بسته اشتراک فعال' : 'Active Subscription Plan'}
+                          </label>
+                          <select
+                            data-testid="admin-edit-user-package"
+                            value={editingUser.activePackageTitleEn}
+                            onChange={(e) => {
+                              const selectedPkg = db.packages.find(
+                                (p) => p.titleEn === e.target.value
+                              );
+                              if (selectedPkg) {
+                                setEditingUser({
+                                  ...editingUser,
+                                  activePackageTitleFa: selectedPkg.titleFa,
+                                  activePackageTitleEn: selectedPkg.titleEn,
+                                });
+                              } else {
+                                setEditingUser({
+                                  ...editingUser,
+                                  activePackageTitleFa:
+                                    e.target.value === 'Starter Free'
+                                      ? 'بسته شروع رایگان'
+                                      : e.target.value,
+                                  activePackageTitleEn: e.target.value,
+                                });
+                              }
+                            }}
+                            className="w-full px-3 py-2 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-semibold text-[#1F1F1F] dark:text-white"
+                          >
+                            {!db.packages.some(
+                              (p) => p.titleEn === editingUser.activePackageTitleEn
+                            ) && (
+                              <option value={editingUser.activePackageTitleEn}>
+                                {isFa
+                                  ? editingUser.activePackageTitleFa
+                                  : editingUser.activePackageTitleEn}
+                              </option>
+                            )}
+                            <option value="Starter Free">
+                              {isFa ? 'بسته شروع رایگان (Starter Free)' : 'Starter Free'}
+                            </option>
+                            {db.packages.map((pkg) => (
+                              <option key={pkg.id} value={pkg.titleEn}>
+                                {isFa ? pkg.titleFa : pkg.titleEn} (
+                                {formatNum(pkg.tokens)} {isFa ? 'توکن' : 'Tokens'})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                            {isFa ? 'نقش کاربری (Role)' : 'Account Role'}
+                          </label>
+                          <select
+                            data-testid="admin-edit-user-role"
+                            value={editingUser.role}
+                            onChange={(e) =>
+                              setEditingUser({
+                                ...editingUser,
+                                role:
+                                  e.target.value === 'admin'
+                                    ? 'admin'
+                                    : 'customer',
+                              })
+                            }
+                            className="w-full px-3 py-2 rounded-xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-semibold text-[#1F1F1F] dark:text-white"
+                          >
+                            <option value="customer">
+                              {isFa ? 'کاربر عادی (Customer)' : 'Customer'}
+                            </option>
+                            <option value="admin">
+                              {isFa ? 'مدیر سیستم (Admin)' : 'Administrator'}
+                            </option>
+                          </select>
+                        </div>
                       </div>
+
+                      {editUserError && (
+                        <div className="p-3 rounded-xl bg-[#FCE8E6] dark:bg-red-950/60 border border-[#FAD2CF] dark:border-red-800 text-xs font-bold text-[#D93025] dark:text-red-300 flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 shrink-0" />
+                          <span>{editUserError}</span>
+                        </div>
+                      )}
 
                       {/* Direct Token & Remaining Validity Days Controls */}
                       <div className="p-4 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <span className="text-xs font-bold text-[#1F1F1F] dark:text-white">
+                          <div className="flex items-center gap-2">
+                            <label className="text-xs font-bold text-[#1F1F1F] dark:text-white">
                               {isFa
-                                ? `موجودی توکن فعلی: ${formatNum(editingUser.tokens)} توکن`
-                                : `Current Tokens: ${editingUser.tokens}`}
-                            </span>
+                                ? 'موجودی کل توکن:'
+                                : 'Total Token Balance:'}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              data-testid="admin-edit-user-total-tokens"
+                              value={editingUser.tokens}
+                              onChange={(e) =>
+                                setEditingUser({
+                                  ...editingUser,
+                                  tokens: Math.max(
+                                    0,
+                                    Math.round(Number(e.target.value) || 0)
+                                  ),
+                                })
+                              }
+                              className="w-24 px-2.5 py-1 rounded-xl bg-white dark:bg-gray-900 border border-[#1A73E8] text-xs font-bold text-center text-[#1F1F1F] dark:text-white"
+                            />
                           </div>
                           <div className="flex items-center gap-1.5">
                             <input
                               type="number"
+                              min={1}
+                              data-testid="admin-edit-user-token-delta"
                               value={tokenDeltaInput}
                               onChange={(e) =>
                                 setTokenDeltaInput(
@@ -1396,10 +2125,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                             />
                             <button
                               type="button"
+                              data-testid="admin-add-tokens-btn"
                               onClick={() =>
                                 setEditingUser({
                                   ...editingUser,
-                                  tokens: editingUser.tokens + tokenDeltaInput,
+                                  tokens:
+                                    Math.max(0, Number(editingUser.tokens) || 0) +
+                                    Math.max(1, Number(tokenDeltaInput) || 0),
                                 })
                               }
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E6F4EA] text-[#1E8E3E] text-xs font-bold cursor-pointer"
@@ -1409,12 +2141,14 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                             </button>
                             <button
                               type="button"
+                              data-testid="admin-deduct-tokens-btn"
                               onClick={() =>
                                 setEditingUser({
                                   ...editingUser,
                                   tokens: Math.max(
                                     0,
-                                    editingUser.tokens - tokenDeltaInput
+                                    (Number(editingUser.tokens) || 0) -
+                                      (Number(tokenDeltaInput) || 0)
                                   ),
                                 })
                               }
@@ -1427,12 +2161,32 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E2E8F0] dark:border-gray-700">
-                          <div>
-                            <span className="text-xs font-bold text-[#1A73E8] dark:text-blue-400">
+                          <div className="flex items-center gap-2">
+                            <label className="text-xs font-bold text-[#1A73E8] dark:text-blue-400">
                               {isFa
-                                ? `مدت اعتبار باقیمانده: ${formatNum(editingUser.remainingDays)} روز`
-                                : `Remaining Validity: ${editingUser.remainingDays} Days`}
-                            </span>
+                                ? 'اعتبار باقیمانده (روز):'
+                                : 'Remaining Validity (Days):'}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={editingUser.remainingDays}
+                              onChange={(e) => {
+                                const nextDays = Math.max(
+                                  0,
+                                  Math.round(Number(e.target.value) || 0)
+                                );
+                                setEditingUser({
+                                  ...editingUser,
+                                  remainingDays: nextDays,
+                                  totalValidityDays: Math.max(
+                                    editingUser.totalValidityDays,
+                                    nextDays
+                                  ),
+                                });
+                              }}
+                              className="w-24 px-2.5 py-1 rounded-xl bg-white dark:bg-gray-900 border border-[#1A73E8] text-xs font-bold text-center text-[#1F1F1F] dark:text-white"
+                            />
                           </div>
                           <div className="flex items-center gap-1.5">
                             <input
@@ -1517,20 +2271,34 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => setEditingUser(null)}
-                            className="px-4 py-2 rounded-full bg-[#F1F3F4] dark:bg-gray-800 text-xs font-bold text-[#5F6368] dark:text-gray-300 cursor-pointer"
+                            disabled={savingUser}
+                            onClick={() => {
+                              setEditUserError(null);
+                              setEditingUser(null);
+                            }}
+                            className="px-4 py-2 rounded-full bg-[#F1F3F4] dark:bg-gray-800 text-xs font-bold text-[#5F6368] dark:text-gray-300 cursor-pointer disabled:opacity-50"
                           >
                             {isFa ? 'انصراف' : 'Cancel'}
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              onUpdateUserByAdmin(editingUser);
-                              setEditingUser(null);
-                            }}
-                            className="px-5 py-2 rounded-full bg-[#1A73E8] text-white text-xs font-bold cursor-pointer"
+                            data-testid="admin-save-user-btn"
+                            disabled={savingUser}
+                            onClick={handleSaveEditedUser}
+                            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                           >
-                            {isFa ? 'ذخیره تغییرات کاربر' : 'Save User Changes'}
+                            {savingUser && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            <span>
+                              {savingUser
+                                ? isFa
+                                  ? 'در حال ذخیره...'
+                                  : 'Saving...'
+                                : isFa
+                                ? 'ذخیره تغییرات کاربر'
+                                : 'Save User Changes'}
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -1549,14 +2317,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-[#1F1F1F] dark:text-white">
-                    {isFa
-                      ? 'بررسی فیش‌های واریزی و تایید خریدهای مشتریان'
-                      : 'Verify Uploaded Payment Receipts & Approve Orders'}
+                    {isFa ? 'فیش‌های پرداختی' : 'Payment Receipts'}
                   </h2>
                   <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-0.5">
                     {isFa
-                      ? 'با کلیک روی «تایید و شارژ»، توکن‌ها و روزهای اعتبار بسته به صورت خودکار به حساب مشتری اضافه می‌شود.'
-                      : 'Approving a receipt automatically adds the package tokens and validity days to the customer account.'}
+                      ? 'با تایید هر فیش، توکن‌ها و اعتبار بسته خودکار شارژ می‌شود.'
+                      : 'Approving a receipt credits tokens and validity days automatically.'}
                   </p>
                 </div>
 
@@ -1565,23 +2331,23 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     [
                       {
                         id: 'all',
-                        labelFa: 'همه سفارش‌ها',
-                        labelEn: 'All Orders',
+                        labelFa: 'همه',
+                        labelEn: 'All',
                       },
                       {
                         id: 'pending',
-                        labelFa: '🟡 در انتظار بررسی',
-                        labelEn: '🟡 Pending',
+                        labelFa: 'در انتظار',
+                        labelEn: 'Pending',
                       },
                       {
                         id: 'approved',
-                        labelFa: '🟢 تایید شده',
-                        labelEn: '🟢 Approved',
+                        labelFa: 'تایید شده',
+                        labelEn: 'Approved',
                       },
                       {
                         id: 'rejected',
-                        labelFa: '🔴 رد شده',
-                        labelEn: '🔴 Rejected',
+                        labelFa: 'رد شده',
+                        labelEn: 'Rejected',
                       },
                     ] as const
                   ).map((tab) => (
@@ -1602,8 +2368,25 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               </div>
 
               {/* Full-Width Orders Data Table with Sticky Header */}
-              <div className="overflow-x-auto max-h-[560px] rounded-2xl border border-[#E2E8F0] dark:border-gray-700">
-                <table className="w-full text-start border-collapse">
+              {orderActionError && (
+                <div className="mb-4 p-3.5 rounded-2xl bg-[#FCE8E6] dark:bg-red-950/60 border border-[#FAD2CF] dark:border-red-800 text-xs font-bold text-[#D93025] dark:text-red-300 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{orderActionError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOrderActionError(null)}
+                    className="p-1 rounded-full hover:bg-black/10 cursor-pointer"
+                    aria-label={isFa ? 'بستن خطا' : 'Dismiss error'}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              <div className="w-full overflow-x-auto max-h-[560px] rounded-2xl border border-[#E2E8F0] dark:border-gray-700">
+                <table className="w-full min-w-[740px] text-start border-collapse">
                   <thead className="sticky top-0 z-10 bg-[#F8FAFD] dark:bg-gray-800">
                     <tr className="border-b border-[#E2E8F0] dark:border-gray-700 text-[11px] font-bold text-[#5F6368] dark:text-gray-300">
                       <th className="py-3.5 px-4 text-start">
@@ -1626,6 +2409,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   <tbody className="divide-y divide-[#F1F3F4] dark:divide-gray-800 text-xs bg-white dark:bg-gray-900">
                     {filteredOrders.map((ord) => {
                       const isHighlighted = highlightedOrderId === ord.id;
+                      const isProcessing = processingOrderId === ord.id;
                       return (
                         <React.Fragment key={ord.id}>
                           <tr
@@ -1657,7 +2441,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                                 {isFa ? 'روز' : 'Days'}
                               </div>
                               <div className="text-[11px] text-[#5F6368] dark:text-gray-400 font-mono mt-0.5 tabular-nums">
-                                {formatNum(ord.amountToman)}{' '}
+                                {formatNum(ord.paidAmountToman || ord.amountToman)}{' '}
                                 {isFa ? 'تومان' : 'Toman'}
                               </div>
                             </td>
@@ -1705,6 +2489,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                                   ? 'در انتظار تایید'
                                   : 'Pending Approval'}
                               </span>
+                              {(ord.reviewedBy || ord.reviewedAtIso) &&
+                                ord.status !== 'pending' && (
+                                  <div className="text-[10px] text-[#5F6368] dark:text-gray-400 mt-1">
+                                    {ord.reviewedBy ? `${ord.reviewedBy}` : ''}
+                                  </div>
+                                )}
                             </td>
                             <td className="py-3.5 px-4 text-end">
                               <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
@@ -1725,20 +2515,30 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() => onApproveOrder(ord.id)}
-                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1E8E3E] hover:bg-[#166C2E] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                                      data-testid={`approve-order-btn-${ord.id}`}
+                                      disabled={Boolean(processingOrderId)}
+                                      onClick={() =>
+                                        handleApproveOrderAction(ord.id)
+                                      }
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1E8E3E] hover:bg-[#166C2E] text-white text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-60"
                                     >
-                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      {isProcessing ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      ) : (
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                      )}
                                       <span>
                                         {isFa ? 'تایید و شارژ' : 'Approve'}
                                       </span>
                                     </button>
                                     <button
                                       type="button"
+                                      data-testid={`reject-order-btn-${ord.id}`}
+                                      disabled={Boolean(processingOrderId)}
                                       onClick={() =>
                                         setRejectingOrderId(ord.id)
                                       }
-                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FCE8E6] dark:bg-red-950/60 hover:bg-[#FAD2CF] text-[#D93025] dark:text-red-300 text-xs font-bold cursor-pointer whitespace-nowrap"
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FCE8E6] dark:bg-red-950/60 hover:bg-[#FAD2CF] text-[#D93025] dark:text-red-300 text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-60"
                                     >
                                       <XCircle className="w-3.5 h-3.5" />
                                       <span>{isFa ? 'رد فیش' : 'Reject'}</span>
@@ -1768,16 +2568,25 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                                   />
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      onRejectOrder(ord.id, rejectReasonText);
-                                      setRejectingOrderId(null);
-                                    }}
-                                    className="px-4 py-2 rounded-xl bg-[#D93025] text-white text-xs font-bold cursor-pointer"
+                                    disabled={Boolean(processingOrderId)}
+                                    onClick={() =>
+                                      handleRejectOrderAction(
+                                        ord.id,
+                                        rejectReasonText
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D93025] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                                   >
-                                    {isFa ? 'ثبت رد فیش' : 'Confirm Reject'}
+                                    {isProcessing && (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    )}
+                                    <span>
+                                      {isFa ? 'ثبت رد فیش' : 'Confirm Reject'}
+                                    </span>
                                   </button>
                                   <button
                                     type="button"
+                                    disabled={Boolean(processingOrderId)}
                                     onClick={() => setRejectingOrderId(null)}
                                     className="px-3 py-2 rounded-xl bg-white dark:bg-gray-800 text-xs text-[#5F6368] dark:text-gray-300 cursor-pointer"
                                   >
@@ -2109,9 +2918,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-[#1F1F1F] dark:text-white">
-                    {isFa
-                      ? 'مانیتورینگ پرامپت‌های تولیدشده در کل پلتفرم'
-                      : 'Platform-Wide Generated Prompts Monitor'}
+                    {isFa ? 'پرامپت‌های کاربران' : 'Prompts Monitor'}
                   </h2>
                 </div>
                 <div className="relative w-full sm:w-64">
@@ -2121,7 +2928,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     value={promptSearch}
                     onChange={(e) => setPromptSearch(e.target.value)}
                     placeholder={
-                      isFa ? 'جستجو در متن پرامپت‌ها...' : 'Search prompts...'
+                      isFa ? 'جستجو در پرامپت‌ها...' : 'Search prompts...'
                     }
                     className="w-full ps-9 pe-3 py-1.5 rounded-full bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white"
                   />
@@ -2194,45 +3001,82 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           {/* ================================================================= */}
           {activeModule === 'reports' && (
             <div className="space-y-6">
-              {/* Filter & Export Card */}
-              <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-6 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-base sm:text-lg font-bold text-[#1F1F1F] dark:text-white">
+              {/* Enterprise Multi-Domain Reporting & Export Studio */}
+              <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-5 sm:p-6 space-y-5">
+                {/* Studio Header & 3 Branded Export Buttons */}
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base sm:text-lg font-bold text-[#1F1F1F] dark:text-white">
+                        {isFa ? 'گزارش‌ها و خروجی' : 'Reports & Exports'}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={fetchLiveReportSnapshot}
+                        disabled={reportLoadingLive}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 hover:border-[#1A73E8] text-[11px] font-bold text-[#1A73E8] dark:text-blue-400 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${reportLoadingLive ? 'animate-spin' : ''}`}
+                        />
+                        <span>{isFa ? 'بروزرسانی' : 'Sync'}</span>
+                      </button>
+                    </div>
+                    <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-1">
                       {isFa
-                        ? 'موتور گزارش‌گیری پیشرفته و خروجی رسمی (Excel / PDF)'
-                        : 'Advanced Admin Reporting & Official Export Engine'}
-                    </h2>
-                    <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-0.5">
-                      {isFa
-                        ? 'فیلتر بر اساس بازه تاریخ شمسی (جلالی)، دسته‌بندی گزارش و وضعیت به همراه دانلود مستقیم اکسل و PDF'
-                        : 'Filter by Jalali date ranges, report category, and status with 1-click Excel (.csv) and PDF exports'}
+                        ? 'خروجی رسمی با تاریخ شمسی و میلادی در قالب Excel، PDF و Word.'
+                        : 'Export branded Excel, PDF, and Word reports with Jalali/Gregorian dates.'}
                     </p>
+                    {reportLastSyncedAt && (
+                      <p className="text-[11px] text-[#5F6368] dark:text-gray-400 mt-0.5">
+                        {isFa ? 'آخرین بروزرسانی: ' : 'Last sync: '}
+                        <span className="font-mono">{reportLastSyncedAt}</span>
+                      </p>
+                    )}
                   </div>
 
-                  {/* Export Buttons */}
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={handleDownloadCsv}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1E8E3E] hover:bg-[#166C2E] text-white text-xs font-bold cursor-pointer"
+                      data-testid="export-excel-btn"
+                      disabled={Boolean(reportExportingFormat)}
+                      onClick={handleDownloadExcel}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#1E8E3E] hover:bg-[#166C2E] text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
                     >
-                      <FileSpreadsheet className="w-4 h-4" />
-                      <span>
-                        {isFa
-                          ? 'خروجی اکسل (Excel / .csv)'
-                          : 'Export Excel (.csv)'}
-                      </span>
+                      {reportExportingFormat === 'xlsx' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <FileSpreadsheet className="w-4 h-4" />
+                      )}
+                      <span>{isFa ? 'اکسل (.xlsx)' : 'Excel (.xlsx)'}</span>
                     </button>
                     <button
                       type="button"
+                      data-testid="export-pdf-btn"
+                      disabled={Boolean(reportExportingFormat)}
                       onClick={handleDownloadPdf}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-bold cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
                     >
-                      <FileText className="w-4 h-4" />
-                      <span>
-                        {isFa ? 'خروجی PDF (.pdf)' : 'Export PDF (.pdf)'}
-                      </span>
+                      {reportExportingFormat === 'pdf' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <FileText className="w-4 h-4" />
+                      )}
+                      <span>{isFa ? 'پی‌دی‌اف (.pdf)' : 'PDF (.pdf)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="export-word-btn"
+                      disabled={Boolean(reportExportingFormat)}
+                      onClick={handleDownloadWord}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-[#0F172A] hover:bg-[#1E293B] dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
+                    >
+                      {reportExportingFormat === 'docx' ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <FileType className="w-4 h-4" />
+                      )}
+                      <span>{isFa ? 'ورد (.docx)' : 'Word (.docx)'}</span>
                     </button>
                   </div>
                 </div>
@@ -2244,266 +3088,479 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   </div>
                 )}
 
-                {/* Filter Controls Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 p-4 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700">
-                  <div>
-                    <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5">
-                      {isFa ? 'دسته‌بندی گزارش' : 'Report Category'}
-                    </label>
-                    <select
-                      value={reportCategory}
-                      onChange={(e) => {
-                        setReportCategory(e.target.value as AdminReportCategory);
-                        setReportStatusFilter('all');
-                      }}
-                      aria-label={isFa ? 'دسته‌بندی گزارش' : 'Report Category'}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-white"
-                    >
-                      <option value="orders">
-                        {isFa
-                          ? 'تراکنش‌های مالی و فیش‌ها'
-                          : 'Financial Transactions'}
-                      </option>
-                      <option value="users">
-                        {isFa
-                          ? 'وضعیت کاربران و اشتراک‌ها'
-                          : 'Users & Subscriptions'}
-                      </option>
-                      <option value="tickets">
-                        {isFa ? 'تیکت‌های پشتیبانی' : 'Support Tickets'}
-                      </option>
-                    </select>
+                {exportErrorBanner && (
+                  <div className="p-3.5 rounded-2xl bg-[#FCE8E6] dark:bg-red-950/60 border border-[#FAD2CF] dark:border-red-800 text-[#D93025] dark:text-red-300 text-xs font-bold flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{exportErrorBanner}</span>
+                  </div>
+                )}
+
+                {/* 6 Domain Selector Tabs */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { id: 'overview', labelFa: 'خلاصه مدیریتی جامع', labelEn: 'Executive Overview' },
+                      { id: 'users', labelFa: 'کاربران و توکن‌ها', labelEn: 'Users & Plans' },
+                      { id: 'orders', labelFa: 'مالی و فیش‌ها', labelEn: 'Orders & Revenue' },
+                      { id: 'prompts', labelFa: 'مصرف پرامپت و AI', labelEn: 'Prompts & AI' },
+                      { id: 'tickets', labelFa: 'تیکت‌های پشتیبانی', labelEn: 'Support Tickets' },
+                      { id: 'logs', labelFa: 'ممیزی و لاگ سیستم', labelEn: 'Audit & System Logs' },
+                    ] as { id: ReportDomainId; labelFa: string; labelEn: string }[]
+                  ).map((tab) => {
+                    const active = reportDomain === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        data-testid={`report-domain-${tab.id}`}
+                        onClick={() => {
+                          setReportDomain(tab.id);
+                          setReportStatusFilter('all');
+                          setReportPackageOrTierFilter('all');
+                        }}
+                        className={`px-3.5 py-2 rounded-2xl text-xs font-bold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#1A73E8] text-white shadow-sm'
+                            : 'bg-[#F8FAFD] dark:bg-gray-800 text-[#5F6368] dark:text-gray-300 border border-[#E2E8F0] dark:border-gray-700 hover:border-[#1A73E8]/50'
+                        }`}
+                      >
+                        {isFa ? tab.labelFa : tab.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Date Presets + Exact Calendar Pickers + Domain Filters */}
+                <div className="p-4 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800/80 border border-[#E2E8F0] dark:border-gray-700 space-y-4">
+                  {/* Quick Date Range Presets */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-[#1F1F1F] dark:text-gray-200">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[#1A73E8]" />
+                      <span>{isFa ? 'بازه زمانی سریع:' : 'Date Range Presets:'}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          { id: 'today', fa: 'امروز', en: 'Today' },
+                          { id: 'last7', fa: '۷ روز اخیر', en: 'Last 7 Days' },
+                          { id: 'last30', fa: '۳۰ روز اخیر', en: 'Last 30 Days' },
+                          { id: 'thisMonth', fa: 'ماه جاری', en: 'This Month' },
+                          { id: 'all', fa: 'کل تاریخچه', en: 'All Time' },
+                        ] as { id: ReportDatePreset; fa: string; en: string }[]
+                      ).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          data-testid={`report-preset-${p.id}`}
+                          onClick={() => applyReportDatePreset(p.id)}
+                          className={`px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer ${
+                            reportPreset === p.id
+                              ? 'bg-[#0F172A] dark:bg-blue-600 text-white'
+                              : 'bg-white dark:bg-gray-900 text-[#5F6368] dark:text-gray-300 border border-[#E2E8F0] dark:border-gray-700 hover:border-[#1A73E8]'
+                          }`}
+                        >
+                          {isFa ? p.fa : p.en}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5">
-                      {isFa ? 'فیلتر وضعیت' : 'Status Filter'}
-                    </label>
-                    <select
-                      value={reportStatusFilter}
-                      onChange={(e) => setReportStatusFilter(e.target.value)}
-                      aria-label={isFa ? 'فیلتر وضعیت' : 'Status Filter'}
-                      className="w-full px-3 py-2 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-white"
-                    >
-                      <option value="all">
-                        {isFa ? 'همه وضعیت‌ها' : 'All Statuses'}
-                      </option>
-                      {reportCategory === 'orders' && (
-                        <>
-                          <option value="pending">
-                            {isFa ? 'در انتظار بررسی' : 'Pending'}
-                          </option>
-                          <option value="approved">
-                            {isFa ? 'تایید شده' : 'Approved'}
-                          </option>
-                          <option value="rejected">
-                            {isFa ? 'رد شده' : 'Rejected'}
-                          </option>
-                        </>
-                      )}
-                      {reportCategory === 'users' && (
-                        <>
-                          <option value="active">
-                            {isFa ? 'فعال' : 'Active'}
-                          </option>
-                          <option value="banned">
-                            {isFa ? 'مسدود شده' : 'Banned'}
-                          </option>
-                        </>
-                      )}
-                      {reportCategory === 'tickets' && (
-                        <>
-                          <option value="open">
-                            {isFa ? 'باز / جدید' : 'Open'}
-                          </option>
-                          <option value="admin_replied">
-                            {isFa ? 'پاسخ ادمین' : 'Admin Replied'}
-                          </option>
-                          <option value="closed">
-                            {isFa ? 'بسته شده' : 'Closed'}
-                          </option>
-                        </>
-                      )}
-                    </select>
+                  {/* Row 1: Full-Width Balanced Date & Time Range Pickers */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                        {isFa ? 'از تاریخ و ساعت' : 'From Date & Time'}
+                      </label>
+                      <JalaliDateTimePicker
+                        value={reportFromLabel}
+                        valueIso={reportFromIso}
+                        onChange={(formatted, iso) => {
+                          setReportPreset('custom');
+                          setReportFromLabel(formatted);
+                          if (iso) setReportFromIso(iso);
+                        }}
+                        uiLang={uiLang}
+                        includeWeekday
+                        ariaLabel={isFa ? 'از تاریخ' : 'From Date'}
+                        testId="report-from-date"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                        {isFa ? 'تا تاریخ و ساعت' : 'To Date & Time'}
+                      </label>
+                      <JalaliDateTimePicker
+                        value={reportToLabel}
+                        valueIso={reportToIso}
+                        onChange={(formatted, iso) => {
+                          setReportPreset('custom');
+                          setReportToLabel(formatted);
+                          if (iso) setReportToIso(iso);
+                        }}
+                        uiLang={uiLang}
+                        includeWeekday
+                        showInlineNowButton
+                        ariaLabel={isFa ? 'تا تاریخ' : 'To Date'}
+                        testId="report-to-date"
+                      />
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5">
-                      {isFa ? 'از تاریخ شمسی' : 'From Jalali Date'}
-                    </label>
-                    <JalaliDateTimePicker
-                      value={reportFromDate}
-                      onChange={setReportFromDate}
-                      uiLang={uiLang}
-                    />
+                  {/* Row 2: Status, Package/Tier & Search Controls */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                        {isFa ? 'فیلتر وضعیت' : 'Status Filter'}
+                      </label>
+                      <select
+                        value={reportStatusFilter}
+                        onChange={(e) => setReportStatusFilter(e.target.value)}
+                        aria-label={isFa ? 'فیلتر وضعیت' : 'Status Filter'}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-white"
+                      >
+                        <option value="all">
+                          {isFa ? 'همه وضعیت‌ها' : 'All Statuses'}
+                        </option>
+                        {(reportDomain === 'orders' || reportDomain === 'overview') && (
+                          <>
+                            <option value="pending">
+                              {isFa ? 'در انتظار بررسی' : 'Pending'}
+                            </option>
+                            <option value="approved">
+                              {isFa ? 'تایید شده' : 'Approved'}
+                            </option>
+                            <option value="rejected">
+                              {isFa ? 'رد شده' : 'Rejected'}
+                            </option>
+                          </>
+                        )}
+                        {reportDomain === 'users' && (
+                          <>
+                            <option value="active">{isFa ? 'فعال' : 'Active'}</option>
+                            <option value="banned">{isFa ? 'مسدود' : 'Banned'}</option>
+                          </>
+                        )}
+                        {reportDomain === 'tickets' && (
+                          <>
+                            <option value="open">{isFa ? 'باز / جدید' : 'Open'}</option>
+                            <option value="admin_replied">
+                              {isFa ? 'پاسخ ادمین' : 'Admin Replied'}
+                            </option>
+                            <option value="in_progress">
+                              {isFa ? 'در حال بررسی' : 'In Progress'}
+                            </option>
+                            <option value="closed">{isFa ? 'بسته شده' : 'Closed'}</option>
+                          </>
+                        )}
+                        {reportDomain === 'logs' && (
+                          <>
+                            <option value="audit">{isFa ? 'ممیزی ادمین' : 'Admin Audit'}</option>
+                            <option value="error">{isFa ? 'خطای API / سیستم' : 'API / System Error'}</option>
+                          </>
+                        )}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                        {reportDomain === 'prompts'
+                          ? isFa
+                            ? 'سطح مدل (Tier)'
+                            : 'Prompt Tier / Mode'
+                          : reportDomain === 'tickets'
+                          ? isFa
+                            ? 'دپارتمان'
+                            : 'Department'
+                          : isFa
+                          ? 'بسته اشتراک'
+                          : 'Package Filter'}
+                      </label>
+                      <select
+                        value={reportPackageOrTierFilter}
+                        onChange={(e) =>
+                          setReportPackageOrTierFilter(e.target.value)
+                        }
+                        aria-label={isFa ? 'فیلتر بسته یا سطح' : 'Package or Tier Filter'}
+                        className="w-full px-3 py-2 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-white"
+                      >
+                        <option value="all">
+                          {isFa ? 'همه موارد' : 'All'}
+                        </option>
+                        {reportDomain === 'prompts' ? (
+                          <>
+                            <option value="fast">
+                              {isFa ? 'سریع (۱ توکن)' : 'Fast (1 Token)'}
+                            </option>
+                            <option value="interactive">
+                              {isFa ? 'تعاملی (۳ توکن)' : 'Interactive (3 Tokens)'}
+                            </option>
+                            <option value="advanced">
+                              {isFa ? 'پیشرفته (۸ توکن)' : 'Advanced (8 Tokens)'}
+                            </option>
+                          </>
+                        ) : reportDomain === 'tickets' ? (
+                          <>
+                            <option value="technical">
+                              {isFa ? 'فنی' : 'Technical'}
+                            </option>
+                            <option value="billing">
+                              {isFa ? 'مالی' : 'Billing'}
+                            </option>
+                            <option value="general">
+                              {isFa ? 'عمومی' : 'General'}
+                            </option>
+                          </>
+                        ) : (
+                          db.packages.map((pkg) => (
+                            <option key={pkg.id} value={pkg.titleEn}>
+                              {isFa ? pkg.titleFa : pkg.titleEn}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                        {isFa ? 'جستجو در رکوردها' : 'Search Keyword'}
+                      </label>
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#5F6368] absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
+                        <input
+                          type="text"
+                          data-testid="report-search-input"
+                          value={reportSearchKeyword}
+                          onChange={(e) =>
+                            setReportSearchKeyword(e.target.value)
+                          }
+                          placeholder={
+                            isFa
+                              ? 'نام، کد پیگیری، موضوع...'
+                              : 'Name, ref code, subject...'
+                          }
+                          className="w-full ps-8 pe-3 py-2 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white"
+                        />
+                      </div>
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1.5">
-                      {isFa ? 'تا تاریخ شمسی' : 'To Jalali Date'}
-                    </label>
-                    <JalaliDateTimePicker
-                      value={reportToDate}
-                      onChange={setReportToDate}
-                      uiLang={uiLang}
-                    />
+                  {/* Branded Report Customization Strip */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-3 border-t border-[#E2E8F0] dark:border-gray-700">
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#5F6368] dark:text-gray-300 mb-1">
+                        {isFa ? 'عنوان سفارشی گزارش (اختیاری)' : 'Custom Report Title (Optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        value={reportCustomTitle}
+                        onChange={(e) => setReportCustomTitle(e.target.value)}
+                        placeholder={getDomainLabel(reportDomain, uiLang)}
+                        className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#5F6368] dark:text-gray-300 mb-1">
+                        {isFa ? 'زیرعنوان واحد / تیم (اختیاری)' : 'Team / Department Subtitle'}
+                      </label>
+                      <input
+                        type="text"
+                        value={reportTeamSubtitle}
+                        onChange={(e) => setReportTeamSubtitle(e.target.value)}
+                        placeholder={
+                          isFa
+                            ? 'واحد مالی و عملیات پرامپترون'
+                            : 'Promptron Finance & Operations'
+                        }
+                        className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#5F6368] dark:text-gray-300 mb-1">
+                        {isFa ? 'یادداشت مدیریتی گزارش (اختیاری)' : 'Executive Summary Note'}
+                      </label>
+                      <input
+                        type="text"
+                        value={reportExecutiveNote}
+                        onChange={(e) => setReportExecutiveNote(e.target.value)}
+                        placeholder={
+                          isFa
+                            ? 'توضیح تکمیلی برای درج در ابتدای PDF/Word/Excel'
+                            : 'Optional executive note included in exports'
+                        }
+                        className="w-full px-3 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-700 text-xs text-[#1F1F1F] dark:text-white"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                {/* Filtered Report Table Preview */}
-                <div className="overflow-x-auto max-h-[380px] rounded-2xl border border-[#E2E8F0] dark:border-gray-700">
-                  {reportCategory === 'orders' && (
-                    <table className="w-full text-start border-collapse text-xs">
-                      <thead className="bg-[#F8FAFD] dark:bg-gray-800 border-b border-[#E2E8F0] dark:border-gray-700 text-[#5F6368] dark:text-gray-300">
-                        <tr>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'شناسه سفارش' : 'Order ID'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'مشتری' : 'Customer'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'بسته' : 'Package'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'مبلغ (تومان)' : 'Amount (Toman)'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'وضعیت' : 'Status'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'تاریخ ثبت' : 'Created Date'}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#F1F3F4] dark:divide-gray-800 bg-white dark:bg-gray-900">
-                        {filteredReportResult.orders.map((o) => (
-                          <tr key={o.id}>
-                            <td className="py-3 px-4 font-mono font-bold text-[#1A73E8] dark:text-blue-400">
-                              #{o.id}
-                            </td>
-                            <td className="py-3 px-4 font-bold text-[#1F1F1F] dark:text-white">
-                              {o.userFullName}
-                            </td>
-                            <td className="py-3 px-4 text-[#5F6368] dark:text-gray-300">
-                              {isFa ? o.packageTitleFa : o.packageTitleEn}
-                            </td>
-                            <td className="py-3 px-4 font-mono text-[#1F1F1F] dark:text-white">
-                              {formatNum(o.amountToman)}
-                            </td>
-                            <td className="py-3 px-4 font-bold text-[#1F1F1F] dark:text-white">
-                              {o.status}
-                            </td>
-                            <td className="py-3 px-4 text-[#5F6368] dark:text-gray-400">
-                              {o.createdAt}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
+                {/* Live Branded Report Preview Panel */}
+                <div
+                  data-testid="report-live-preview"
+                  className="rounded-3xl border border-[#CBD5E1] dark:border-gray-700 overflow-hidden bg-white dark:bg-gray-950"
+                >
+                  {/* Branded Letterhead */}
+                  <div className="bg-gradient-to-r from-[#0F172A] via-[#1E293B] to-[#1A73E8] text-white p-5 flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-11 h-11 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center font-display font-black text-lg text-white shrink-0">
+                        P
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold tracking-wider uppercase text-[#93C5FD]">
+                          {liveReportDataset.brandTitle} · {liveReportDataset.teamSubtitle}
+                        </div>
+                        <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                          {liveReportDataset.reportTitle}
+                        </h3>
+                        <div className="text-[11px] text-slate-300 mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                          <span>{liveReportDataset.dateRangeSummary}</span>
+                          <span>·</span>
+                          <span>{liveReportDataset.activeFiltersSummary}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="text-end text-[11px] text-slate-200 space-y-0.5 shrink-0">
+                      <div className="font-mono">{liveReportDataset.generatedAtDisplay}</div>
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/15 text-white font-bold">
+                        <BarChart3 className="w-3 h-3" />
+                        <span>
+                          {formatNum(liveReportDataset.totalMatchedRecords)}{' '}
+                          {isFa ? 'رکورد منطبق' : 'Matched Records'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
 
-                  {reportCategory === 'users' && (
-                    <table className="w-full text-start border-collapse text-xs">
-                      <thead className="bg-[#F8FAFD] dark:bg-gray-800 border-b border-[#E2E8F0] dark:border-gray-700 text-[#5F6368] dark:text-gray-300">
-                        <tr>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'نام کاربر' : 'Full Name'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'نام کاربری' : 'Username'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'توکن' : 'Tokens'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'روز اعتبار' : 'Remaining Days'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'وضعیت' : 'Status'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'تاریخ عضویت' : 'Joined Date'}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#F1F3F4] dark:divide-gray-800 bg-white dark:bg-gray-900">
-                        {filteredReportResult.users.map((u) => (
-                          <tr key={u.id}>
-                            <td className="py-3 px-4 font-bold text-[#1F1F1F] dark:text-white">
-                              {u.fullName}
-                            </td>
-                            <td className="py-3 px-4 font-mono text-[#1A73E8] dark:text-blue-400">
-                              @{u.username}
-                            </td>
-                            <td className="py-3 px-4 font-bold text-[#B06000] dark:text-amber-300">
-                              {formatNum(u.tokens)}
-                            </td>
-                            <td className="py-3 px-4 text-[#1F1F1F] dark:text-white">
-                              {formatNum(u.remainingDays)}
-                            </td>
-                            <td className="py-3 px-4 font-bold text-[#1F1F1F] dark:text-white">
-                              {u.status}
-                            </td>
-                            <td className="py-3 px-4 text-[#5F6368] dark:text-gray-400">
-                              {u.createdAt}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
+                  <div className="p-5 space-y-5">
+                    {/* Executive Narrative */}
+                    <div className="p-3.5 rounded-2xl bg-[#F8FAFD] dark:bg-gray-900 border border-[#E2E8F0] dark:border-gray-800 text-xs text-[#334155] dark:text-gray-300 leading-relaxed">
+                      {liveReportDataset.executiveSummaryText}
+                    </div>
 
-                  {reportCategory === 'tickets' && (
-                    <table className="w-full text-start border-collapse text-xs">
-                      <thead className="bg-[#F8FAFD] dark:bg-gray-800 border-b border-[#E2E8F0] dark:border-gray-700 text-[#5F6368] dark:text-gray-300">
-                        <tr>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'شناسه تیکت' : 'Ticket ID'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'مشتری' : 'Customer'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'عنوان' : 'Title'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'دپارتمان' : 'Department'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'وضعیت' : 'Status'}
-                          </th>
-                          <th className="py-3 px-4 text-start">
-                            {isFa ? 'تاریخ ثبت' : 'Created Date'}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#F1F3F4] dark:divide-gray-800 bg-white dark:bg-gray-900">
-                        {filteredReportResult.tickets.map((tck) => (
-                          <tr key={tck.id}>
-                            <td className="py-3 px-4 font-mono font-bold text-[#1A73E8] dark:text-blue-400">
-                              #{tck.id}
-                            </td>
-                            <td className="py-3 px-4 font-bold text-[#1F1F1F] dark:text-white">
-                              {tck.userFullName}
-                            </td>
-                            <td className="py-3 px-4 text-[#1F1F1F] dark:text-gray-200">
-                              {tck.title}
-                            </td>
-                            <td className="py-3 px-4 text-[#5F6368] dark:text-gray-400">
-                              {tck.department}
-                            </td>
-                            <td className="py-3 px-4 font-bold text-[#1F1F1F] dark:text-white">
-                              {tck.status}
-                            </td>
-                            <td className="py-3 px-4 text-[#5F6368] dark:text-gray-400">
-                              {tck.createdAt}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
+                    {/* KPI Summary Cards */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                      {liveReportDataset.kpis.map((kpi) => {
+                        const toneClasses: Record<typeof kpi.tone, string> = {
+                          blue: 'border-[#BFDBFE] dark:border-blue-900/60 bg-[#EFF6FF]/60 dark:bg-blue-950/30 text-[#1D4ED8] dark:text-blue-300',
+                          emerald:
+                            'border-[#A7F3D0] dark:border-emerald-900/60 bg-[#ECFDF5]/60 dark:bg-emerald-950/30 text-[#047857] dark:text-emerald-300',
+                          amber:
+                            'border-[#FDE68A] dark:border-amber-900/60 bg-[#FFFBEB]/60 dark:bg-amber-950/30 text-[#B45309] dark:text-amber-300',
+                          rose: 'border-[#FECDD3] dark:border-rose-900/60 bg-[#FFF1F2]/60 dark:bg-rose-950/30 text-[#BE123C] dark:text-rose-300',
+                          slate:
+                            'border-[#E2E8F0] dark:border-gray-700 bg-[#F8FAFD] dark:bg-gray-900 text-[#0F172A] dark:text-white',
+                        };
+                        return (
+                          <div
+                            key={kpi.id}
+                            className={`p-3.5 rounded-2xl border ${toneClasses[kpi.tone]}`}
+                          >
+                            <div className="text-[11px] font-bold opacity-80">
+                              {kpi.label}
+                            </div>
+                            <div className="text-base sm:text-lg font-extrabold mt-1 tabular-nums">
+                              {kpi.value}
+                            </div>
+                            {kpi.subtext && (
+                              <div className="text-[10px] opacity-75 mt-0.5 truncate">
+                                {kpi.subtext}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Dynamic Preview Tables for All Sections in Current Domain */}
+                    <div className="space-y-4">
+                      {liveReportDataset.sections.map((section) => {
+                        const previewRows = section.rows.slice(0, 25);
+                        return (
+                          <div
+                            key={section.id}
+                            className="rounded-2xl border border-[#E2E8F0] dark:border-gray-800 overflow-hidden"
+                          >
+                            <div className="px-4 py-2.5 bg-[#F8FAFD] dark:bg-gray-900 border-b border-[#E2E8F0] dark:border-gray-800 flex items-center justify-between gap-2">
+                              <h4 className="text-xs font-bold text-[#0F172A] dark:text-white">
+                                {section.title}
+                              </h4>
+                              <span className="text-[11px] font-bold text-[#5F6368] dark:text-gray-400">
+                                {formatNum(section.rows.length)}{' '}
+                                {isFa ? 'ردیف' : 'rows'}
+                              </span>
+                            </div>
+
+                            <div className="w-full overflow-x-auto max-h-[300px]">
+                              <table className="w-full min-w-[640px] text-start border-collapse text-xs">
+                                <thead className="sticky top-0 bg-white dark:bg-gray-950 border-b border-[#E2E8F0] dark:border-gray-800 text-[11px] font-bold text-[#5F6368] dark:text-gray-300">
+                                  <tr>
+                                    {section.columns.map((col) => (
+                                      <th
+                                        key={col.key}
+                                        className="py-2.5 px-3.5 text-start whitespace-nowrap"
+                                      >
+                                        {col.header}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-[#F1F3F4] dark:divide-gray-800 bg-white dark:bg-gray-950">
+                                  {previewRows.length === 0 ? (
+                                    <tr>
+                                      <td
+                                        colSpan={section.columns.length}
+                                        className="py-6 px-4 text-center text-[#5F6368] dark:text-gray-400 italic"
+                                      >
+                                        {isFa
+                                          ? 'هیچ رکوردی با فیلترهای انتخاب‌شده یافت نشد.'
+                                          : 'No records matched the selected filters.'}
+                                      </td>
+                                    </tr>
+                                  ) : (
+                                    previewRows.map((row, idx) => (
+                                      <tr
+                                        key={idx}
+                                        className="hover:bg-[#F8FAFD] dark:hover:bg-gray-900/60"
+                                      >
+                                        {section.columns.map((col) => {
+                                          const rawVal = row[col.key];
+                                          const displayVal =
+                                            col.numeric &&
+                                            typeof rawVal === 'number'
+                                              ? formatNum(rawVal)
+                                              : String(rawVal ?? '—');
+                                          return (
+                                            <td
+                                              key={col.key}
+                                              className={`py-2.5 px-3.5 text-[#1F1F1F] dark:text-gray-200 ${
+                                                col.numeric
+                                                  ? 'font-mono font-bold tabular-nums'
+                                                  : ''
+                                              }`}
+                                            >
+                                              {displayVal}
+                                            </td>
+                                          );
+                                        })}
+                                      </tr>
+                                    ))
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+
+                            {section.rows.length > 25 && (
+                              <div className="px-4 py-2 bg-[#F8FAFD] dark:bg-gray-900 border-t border-[#E2E8F0] dark:border-gray-800 text-[11px] font-semibold text-[#5F6368] dark:text-gray-400">
+                                {isFa
+                                  ? `نمایش ۲۵ ردیف اول — تمامی ${formatNum(section.rows.length)} ردیف در فایل‌های خروجی Excel / PDF / Word قرار می‌گیرند.`
+                                  : `Showing first 25 rows — all ${formatNum(section.rows.length)} rows are included in Excel / PDF / Word exports.`}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -2587,11 +3644,11 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               {/* Strict Confirmation Modal for Data Purging */}
               {confirmPurgeModalOpen && (
                 <div
-                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-4 overflow-y-auto"
+                  className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 p-3 sm:p-4 overflow-y-auto"
                   role="dialog"
                   aria-modal="true"
                 >
-                  <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-md w-full max-h-[92vh] overflow-y-auto p-6 border border-[#FCE8E6] dark:border-red-900 m3-card-shadow space-y-4 my-auto">
+                  <div className="bg-white dark:bg-gray-900 rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 border border-[#FCE8E6] dark:border-red-900 m3-card-shadow space-y-4 my-auto">
                     <div className="flex items-center gap-2.5 text-[#D93025] dark:text-red-400">
                       <AlertTriangle className="w-6 h-6 shrink-0" />
                       <h3 className="text-base font-bold">
@@ -2670,13 +3727,321 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               }}
               className="space-y-6"
             >
+              {/* AI Engine & GapGPT Models (Server-Side Persisted & Masked Key) */}
+              <div
+                data-testid="admin-ai-engine-section"
+                className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-6 space-y-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-5 h-5 text-[#1A73E8] dark:text-blue-400" />
+                      <h3 className="text-base font-bold text-[#1F1F1F] dark:text-white">
+                        {isFa ? 'موتور AI و GapGPT' : 'AI Engine & GapGPT'}
+                      </h3>
+                    </div>
+                    <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-1">
+                      {isFa
+                        ? 'کلید API فقط در سرور ذخیره می‌شود. مدل هر سطح را انتخاب کنید.'
+                        : 'API keys stay server-side only. Select active models per tier.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      data-testid="admin-ai-key-status-badge"
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${
+                        aiHasApiKey
+                          ? 'bg-[#E6F4EA] dark:bg-emerald-950/60 text-[#137333] dark:text-emerald-300'
+                          : 'bg-[#FEF7E0] dark:bg-amber-950/60 text-[#B06000] dark:text-amber-300'
+                      }`}
+                    >
+                      {aiHasApiKey
+                        ? isFa
+                          ? `کلید متصل (${aiApiKeyMasked || '••••'})`
+                          : `Connected (${aiApiKeyMasked || '••••'})`
+                        : isFa
+                        ? 'بدون کلید API'
+                        : 'No API Key'}
+                    </span>
+                    {aiConfigLoading && (
+                      <RefreshCw className="w-3.5 h-3.5 text-[#1A73E8] animate-spin" />
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                      {isFa ? 'آدرس پایه (Base URL)' : 'Base URL'}
+                    </label>
+                    <input
+                      data-testid="admin-ai-base-url-input"
+                      type="url"
+                      dir="ltr"
+                      value={aiBaseUrl}
+                      onChange={(e) => setAiBaseUrl(e.target.value)}
+                      placeholder={DEFAULT_GAPGPT_BASE_URL}
+                      className="w-full min-h-[44px] sm:min-h-0 px-3.5 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-mono text-left text-[#1F1F1F] dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-[#1F1F1F] dark:text-gray-200 mb-1">
+                      {isFa
+                        ? 'کلید API (خالی = بدون تغییر)'
+                        : 'API Key (blank = keep current)'}
+                    </label>
+                    <input
+                      data-testid="admin-ai-api-key-input"
+                      type="password"
+                      dir="ltr"
+                      autoComplete="new-password"
+                      value={aiApiKeyInput}
+                      onChange={(e) => setAiApiKeyInput(e.target.value)}
+                      placeholder={
+                        aiHasApiKey
+                          ? aiApiKeyMasked || 'sk-••••'
+                          : 'sk-...'
+                      }
+                      className="w-full min-h-[44px] sm:min-h-0 px-3.5 py-2 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800 border border-[#E2E8F0] dark:border-gray-700 text-xs font-mono text-left text-[#1F1F1F] dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                {/* 3-Tier Dynamic Model Controls with Per-Tier Connection Test & Inline Status */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                  {(
+                    [
+                      {
+                        tier: 1 as const,
+                        labelFa: 'سطح ۱ · سریع (۱ توکن)',
+                        labelEn: 'Tier 1 · Fast (1)',
+                        value: aiTier1Model,
+                        setter: setAiTier1Model,
+                        testId: 'admin-ai-tier1-input',
+                      },
+                      {
+                        tier: 2 as const,
+                        labelFa: 'سطح ۲ · تعاملی (۳ توکن)',
+                        labelEn: 'Tier 2 · Interactive (3)',
+                        value: aiTier2Model,
+                        setter: setAiTier2Model,
+                        testId: 'admin-ai-tier2-input',
+                      },
+                      {
+                        tier: 3 as const,
+                        labelFa: 'سطح ۳ · ایجنت (۸ توکن)',
+                        labelEn: 'Tier 3 · Agentic (8)',
+                        value: aiTier3Model,
+                        setter: setAiTier3Model,
+                        testId: 'admin-ai-tier3-input',
+                      },
+                    ] as const
+                  ).map((item) => {
+                    const isTierTesting = aiTierTesting[item.tier];
+                    const tierResult = aiTierResults[item.tier];
+                    return (
+                      <div
+                        key={item.tier}
+                        data-testid={`admin-ai-tier${item.tier}-card`}
+                        className="p-4 rounded-2xl bg-[#F8FAFD] dark:bg-gray-800/80 border border-[#E2E8F0] dark:border-gray-700 space-y-2.5 flex flex-col justify-between"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="block text-xs font-bold text-[#1F1F1F] dark:text-white whitespace-nowrap">
+                              {isFa ? item.labelFa : item.labelEn}
+                            </label>
+                            <button
+                              type="button"
+                              data-testid={`test-tier-${item.tier}-btn`}
+                              onClick={() => handleTestSingleTierModel(item.tier)}
+                              disabled={isTierTesting || aiConfigTestingAll}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E8F0FE] dark:bg-blue-950/70 hover:bg-[#D2E3FC] text-[#1A73E8] dark:text-blue-300 text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-60"
+                            >
+                              {isTierTesting ? (
+                                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                              ) : (
+                                <Activity className="w-3 h-3 shrink-0" />
+                              )}
+                              <span>
+                                {isTierTesting
+                                  ? isFa
+                                    ? 'تست...'
+                                    : 'Testing...'
+                                  : isFa
+                                  ? 'تست مدل'
+                                  : 'Test Model'}
+                              </span>
+                            </button>
+                          </div>
+
+                          <input
+                            data-testid={item.testId}
+                            type="text"
+                            dir="ltr"
+                            value={item.value}
+                            onChange={(e) => item.setter(e.target.value)}
+                            className="w-full min-h-[40px] sm:min-h-0 px-3 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-[#CBD5E1] dark:border-gray-700 text-xs font-mono text-left text-[#1F1F1F] dark:text-white"
+                          />
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {ADMIN_MODEL_QUICK_SELECTS[item.tier].map((preset) => {
+                              const isSelected = item.value.trim() === preset;
+                              return (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => item.setter(preset)}
+                                  className={`px-2 py-1 rounded-lg text-[11px] font-mono transition-colors cursor-pointer ${
+                                    isSelected
+                                      ? 'bg-[#1A73E8] text-white font-bold'
+                                      : 'bg-white dark:bg-gray-900 text-[#5F6368] dark:text-gray-300 border border-[#E2E8F0] dark:border-gray-700 hover:border-[#1A73E8]'
+                                  }`}
+                                >
+                                  {preset}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Inline Per-Tier Status Badge */}
+                        <div
+                          data-testid={`tier-${item.tier}-test-status`}
+                          className={`mt-1 px-2.5 py-1.5 rounded-xl text-[11px] font-medium flex items-center gap-1.5 break-words ${
+                            !tierResult
+                              ? 'bg-white/70 dark:bg-gray-900/60 border border-[#E2E8F0] dark:border-gray-700/80 text-[#5F6368] dark:text-gray-400'
+                              : tierResult.ok
+                              ? 'bg-[#E6F4EA] dark:bg-emerald-950/60 border border-[#CEEAD6] dark:border-emerald-800/80 text-[#137333] dark:text-emerald-300 font-bold'
+                              : 'bg-[#FCE8E6] dark:bg-red-950/60 border border-[#F5B7B1] dark:border-red-800/80 text-[#C5221F] dark:text-red-300 font-bold'
+                          }`}
+                        >
+                          {!tierResult ? (
+                            <>
+                              <span className="w-1.5 h-1.5 rounded-full bg-gray-400 shrink-0" />
+                              <span>{isFa ? 'آماده تست' : 'Not tested'}</span>
+                            </>
+                          ) : tierResult.ok ? (
+                            <>
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              <span dir="ltr" className="font-mono">
+                                HTTP {tierResult.status} • {tierResult.model} • {tierResult.latencyMs}ms
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <XCircle className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                <span dir="ltr" className="font-mono">
+                                  HTTP {tierResult.status || 'ERR'} • {tierResult.model}
+                                </span>
+                                {' • '}
+                                {isFa
+                                  ? tierResult.errorFa || 'خطای اتصال'
+                                  : tierResult.errorEn || tierResult.error || 'Connection error'}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {aiConfigSaveStatus && (
+                  <div
+                    data-testid="admin-ai-save-status"
+                    className={`p-3 rounded-2xl text-xs font-bold flex items-center gap-2 ${
+                      aiConfigSaveStatus.ok
+                        ? 'bg-[#E6F4EA] dark:bg-emerald-950/50 text-[#137333] dark:text-emerald-300'
+                        : 'bg-[#FCE8E6] dark:bg-red-950/50 text-[#C5221F] dark:text-red-300'
+                    }`}
+                  >
+                    {aiConfigSaveStatus.ok ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{aiConfigSaveStatus.message}</span>
+                  </div>
+                )}
+
+                {aiConfigTestResult && (
+                  <div
+                    data-testid="admin-ai-test-result"
+                    className={`p-3.5 rounded-2xl border text-xs space-y-1 ${
+                      aiConfigTestResult.ok
+                        ? 'bg-[#E6F4EA]/90 dark:bg-emerald-950/45 border-[#CEEAD6] dark:border-emerald-800 text-[#137333] dark:text-emerald-200'
+                        : aiConfigTestResult.partialSuccess
+                        ? 'bg-[#FEF7E0]/90 dark:bg-amber-950/45 border-[#FDE293] dark:border-amber-800 text-[#B06000] dark:text-amber-200'
+                        : 'bg-[#FCE8E6]/90 dark:bg-red-950/45 border-[#F5B7B1] dark:border-red-800 text-[#A50E0E] dark:text-red-200'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                      <span>
+                        {isFa
+                          ? aiConfigTestResult.messageFa
+                          : aiConfigTestResult.messageEn}
+                      </span>
+                      <span dir="ltr" className="font-mono text-[11px]">
+                        {aiConfigTestResult.baseUrl} •{' '}
+                        {new Date(aiConfigTestResult.testedAt).toLocaleTimeString(
+                          isFa ? 'fa-IR' : 'en-US',
+                          { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    data-testid="test-all-models-btn"
+                    onClick={handleTestAllGapGptModels}
+                    disabled={aiConfigTestingAll}
+                    className="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#E8F0FE] dark:bg-blue-950/70 hover:bg-[#D2E3FC] text-[#1A73E8] dark:text-blue-300 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {aiConfigTestingAll ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Activity className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {aiConfigTestingAll
+                        ? isFa
+                          ? 'در حال تست ۳ مدل...'
+                          : 'Testing 3 Models...'
+                        : isFa
+                        ? 'تست هر ۳ مدل'
+                        : 'Test All 3 Models'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="admin-ai-save-btn"
+                    onClick={handleSaveAiConfig}
+                    disabled={aiConfigSaving}
+                    className="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#1A73E8] hover:bg-[#1557B0] text-white text-xs font-bold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    <Check className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {aiConfigSaving
+                        ? isFa
+                          ? 'در حال ذخیره...'
+                          : 'Saving...'
+                        : isFa
+                        ? 'ذخیره تنظیمات AI'
+                        : 'Save AI Config'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {/* Admin Account & Email Notification Settings */}
                 <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-6 space-y-4">
                   <h3 className="text-base font-bold text-[#1F1F1F] dark:text-white">
-                    {isFa
-                      ? 'حساب ادمین و تنظیمات ایمیل اطلاع‌رسانی'
-                      : 'Admin Credentials & Notification Email'}
+                    {isFa ? 'حساب ادمین و ایمیل' : 'Admin & Email'}
                   </h3>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2796,9 +4161,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 {/* Bank Account Destination Settings (Saman Bank / No IBAN) */}
                 <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-6 space-y-4">
                   <h3 className="text-base font-bold text-[#1F1F1F] dark:text-white">
-                    {isFa
-                      ? 'تنظیمات شماره کارت و حساب بانکی مقصد'
-                      : 'Destination Bank Card Settings'}
+                    {isFa ? 'کارت بانکی مقصد' : 'Destination Bank Card'}
                   </h3>
 
                   <div>
@@ -2858,9 +4221,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               {/* Editable Packages Definition */}
               <div className="bg-white dark:bg-gray-900 rounded-3xl border border-[#E2E8F0] dark:border-gray-700 m3-card-shadow p-6">
                 <h3 className="text-base font-bold text-[#1F1F1F] dark:text-white mb-4">
-                  {isFa
-                    ? 'ویرایش تعرفه بسته‌ها، تعداد توکن و روزهای اعتبار'
-                    : 'Edit Package Pricing, Tokens & Validity Days'}
+                  {isFa ? 'تعرفه بسته‌ها و توکن‌ها' : 'Packages & Pricing'}
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {packagesForm.map((pkg, idx) => (
@@ -2984,15 +4345,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                     <div className="flex items-center gap-2">
                       <Terminal className="w-5 h-5 text-[#1A73E8] dark:text-blue-400" />
                       <h2 className="text-base sm:text-lg font-bold text-[#1F1F1F] dark:text-white">
-                        {isFa
-                          ? 'گزارش خطاها و لاگ سیستم (System Logs)'
-                          : 'Enterprise System Logs & API Diagnostics'}
+                        {isFa ? 'لاگ سیستم و خطاها' : 'System Logs'}
                       </h2>
                     </div>
                     <p className="text-xs text-[#5F6368] dark:text-gray-300 mt-1">
                       {isFa
-                        ? 'ثبت دقیق کدهای وضعیت HTTP، آدرس Endpoint، پاسخ خام سرور و گام‌های عملیاتی رفع خطا برای تیم فنی (بدون ایموجی).'
-                        : 'Exact HTTP status codes, endpoints, raw error payloads, and actionable resolution steps for administrators.'}
+                        ? 'کدهای خطا، آدرس Endpoint و راهنمای رفع خطای سرور.'
+                        : 'HTTP errors, endpoints, and troubleshooting steps.'}
                     </p>
                   </div>
 
@@ -3002,17 +4361,17 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       data-testid="admin-one-token-health-btn"
                       onClick={handleRunOneTokenHealthCheck}
                       disabled={healthCheckRunning}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#E8F0FE] dark:bg-blue-950/80 hover:bg-[#D2E3FC] text-[#1A73E8] dark:text-blue-300 text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#E8F0FE] dark:bg-blue-950/80 hover:bg-[#D2E3FC] text-[#1A73E8] dark:text-blue-300 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
                     >
                       <Activity className="w-3.5 h-3.5" />
                       <span>
                         {healthCheckRunning
                           ? isFa
-                            ? 'در حال تست ۱ توکنی...'
-                            : 'Pinging (1 Token)...'
+                            ? 'در حال تست...'
+                            : 'Testing...'
                           : isFa
-                          ? 'تست سلامت API (۱ توکن)'
-                          : '1-Token API Health Check'}
+                          ? 'تست سلامت API'
+                          : 'API Health Check'}
                       </span>
                     </button>
 
@@ -3020,7 +4379,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                       type="button"
                       onClick={fetchSystemLogs}
                       disabled={logsLoading}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-gray-200 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#F8FAFD] dark:bg-gray-800 hover:bg-[#F1F3F4] border border-[#E2E8F0] dark:border-gray-700 text-xs font-bold text-[#1F1F1F] dark:text-gray-200 whitespace-nowrap cursor-pointer"
                     >
                       <RefreshCw
                         className={`w-3.5 h-3.5 ${
@@ -3035,12 +4394,10 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         type="button"
                         data-testid="admin-clear-logs-btn"
                         onClick={handleClearSystemLogs}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#FCE8E6] dark:bg-red-950/60 hover:bg-[#FAD2CF] text-[#D93025] dark:text-red-300 text-xs font-bold cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#FCE8E6] dark:bg-red-950/60 hover:bg-[#FAD2CF] text-[#D93025] dark:text-red-300 text-xs font-bold whitespace-nowrap cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>
-                          {isFa ? 'پاکسازی لاگ‌ها' : 'Clear System Logs'}
-                        </span>
+                        <span>{isFa ? 'پاکسازی' : 'Clear Logs'}</span>
                       </button>
                     )}
                   </div>
@@ -3188,26 +4545,37 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       {/* Receipt / Ticket Attachment Image Lightbox */}
       {lightboxImage && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4 overflow-y-auto"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-3 sm:p-4 overflow-y-auto"
           onClick={() => setLightboxImage(null)}
         >
           <div
-            className="bg-white dark:bg-gray-900 rounded-3xl max-w-lg w-full max-h-[92vh] overflow-y-auto p-5 relative my-auto"
+            className="bg-white dark:bg-gray-900 rounded-3xl max-w-lg w-full max-h-[90dvh] overflow-y-auto p-5 relative my-auto border border-[#E2E8F0] dark:border-gray-700"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between gap-2 mb-3">
               <span className="text-sm font-bold text-[#1F1F1F] dark:text-white">
                 {isFa
                   ? 'مشاهده تصویر فیش / پیوست تیکت'
                   : 'Receipt / Attachment Image'}
               </span>
-              <button
-                type="button"
-                onClick={() => setLightboxImage(null)}
-                className="p-1.5 rounded-full hover:bg-[#F1F3F4] dark:hover:bg-gray-800 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={lightboxImage}
+                  download="promptron-receipt.png"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#E8F0FE] dark:bg-blue-950/60 text-[#1A73E8] dark:text-blue-300 text-xs font-bold hover:bg-[#D2E3FC]"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isFa ? 'دانلود تصویر' : 'Download'}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setLightboxImage(null)}
+                  aria-label={isFa ? 'بستن' : 'Close'}
+                  className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 rounded-full hover:bg-[#F1F3F4] dark:hover:bg-gray-800 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
             <img
               src={lightboxImage}
