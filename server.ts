@@ -45,6 +45,10 @@ import {
   validateSupportTicketPayload,
 } from './src/utils/validationSchemas.ts';
 import { detectRegionFromHeaders } from './src/utils/vpnGuard.ts';
+import {
+  SaasUser,
+  isFreeRefillEligibleUser,
+} from './src/utils/saasStore.ts';
 
 dotenv.config();
 
@@ -331,7 +335,15 @@ async function startServer() {
     return res.json(region);
   });
 
+  const getUserRefillResponseFields = (user: SaasUser | null | undefined) => ({
+    freeTokenRefillAt: user?.freeTokenRefillAt ?? null,
+    isFreeRefillEligible: Boolean(
+      user && isFreeRefillEligibleUser(user, liveDatabase.getState().orders)
+    ),
+  });
+
   app.get('/api/db/state', (req, res) => {
+    liveDatabase.syncAllUsersFreeTokenRefills();
     const cookies = parseCookies(req.headers.cookie);
     const headerGuestId =
       typeof req.headers['x-guest-id'] === 'string'
@@ -366,28 +378,50 @@ async function startServer() {
     return res.json(guestQuota);
   });
 
-  app.get('/api/auth/session', (req, res) => {
+  const handleGetAuthSession = (
+    req: express.Request,
+    res: express.Response
+  ) => {
     const token = extractSessionToken(req);
     if (!token) {
-      return res.json({ authenticated: false, user: null });
+      return res.json({
+        authenticated: false,
+        user: null,
+        freeTokenRefillAt: null,
+        isFreeRefillEligible: false,
+      });
     }
     const payload = verifySessionJwt(token);
     if (!payload) {
       clearSessionCookie(req, res);
-      return res.json({ authenticated: false, user: null });
+      return res.json({
+        authenticated: false,
+        user: null,
+        freeTokenRefillAt: null,
+        isFreeRefillEligible: false,
+      });
     }
     const user = liveDatabase.getUserById(payload.sub);
     if (!user || user.status === 'banned') {
       clearSessionCookie(req, res);
-      return res.json({ authenticated: false, user: null });
+      return res.json({
+        authenticated: false,
+        user: null,
+        freeTokenRefillAt: null,
+        isFreeRefillEligible: false,
+      });
     }
     return res.json({
       authenticated: true,
       user,
+      ...getUserRefillResponseFields(user),
       state: liveDatabase.getState(),
       metrics: liveDatabase.getSystemMetrics(),
     });
-  });
+  };
+
+  app.get('/api/auth/session', handleGetAuthSession);
+  app.get('/api/auth/me', handleGetAuthSession);
 
   app.post('/api/auth/logout', (req, res) => {
     clearSessionCookie(req, res);
@@ -443,6 +477,7 @@ async function startServer() {
 
     return res.json({
       ...result,
+      ...getUserRefillResponseFields(result.user),
       sessionToken,
       metrics: liveDatabase.getSystemMetrics(),
     });
@@ -461,6 +496,7 @@ async function startServer() {
     setSessionCookie(req, res, sessionToken);
     return res.json({
       ...result,
+      ...getUserRefillResponseFields(result.user),
       sessionToken,
       metrics: liveDatabase.getSystemMetrics(),
     });
@@ -501,6 +537,7 @@ async function startServer() {
     setSessionCookie(req, res, sessionToken);
     return res.json({
       ...result,
+      ...getUserRefillResponseFields(result.newUser),
       sessionToken,
       metrics: liveDatabase.getSystemMetrics(),
     });
@@ -1447,6 +1484,8 @@ async function startServer() {
         code: tokenCheck.errorCode,
         remainingTokens: tokenCheck.remainingTokens,
         cost: tokenCheck.cost,
+        freeTokenRefillAt: tokenCheck.freeTokenRefillAt ?? null,
+        isFreeRefillEligible: Boolean(tokenCheck.isFreeRefillEligible),
       });
     }
 
@@ -1463,6 +1502,9 @@ async function startServer() {
       remainingTokens: tokenCheck.remainingTokens,
       newBalance: tokenCheck.remainingTokens,
       cost: tokenCheck.cost,
+      freeTokenRefillAt: tokenCheck.freeTokenRefillAt ?? null,
+      isFreeRefillEligible: Boolean(tokenCheck.isFreeRefillEligible),
+      refilledBeforeDeduction: Boolean(tokenCheck.refilledBeforeDeduction),
       routedModel: routed.primaryModel,
       destinationAgent: routed.destinationAgent,
       tierNumber: routed.tierNumber,
@@ -1525,6 +1567,8 @@ async function startServer() {
         remainingTokens: tokenCheck.remainingTokens,
         newBalance: tokenCheck.remainingTokens,
         cost: tokenCheck.cost,
+        freeTokenRefillAt: tokenCheck.freeTokenRefillAt ?? null,
+        isFreeRefillEligible: Boolean(tokenCheck.isFreeRefillEligible),
         state: savedDb.state,
       });
       res.end();
@@ -1608,6 +1652,16 @@ async function startServer() {
       customApiKey?: string;
     } = req.body || {};
 
+    const maybeUserId =
+      typeof req.body?.userId === 'string' && req.body.userId.trim()
+        ? req.body.userId.trim()
+        : customerId !== 'guest'
+        ? customerId
+        : null;
+    if (maybeUserId) {
+      liveDatabase.syncFreeTokenRefill(maybeUserId);
+    }
+
     const routed = resolveSmartTierModel(tier ?? mode, targetAI);
     const ai = getGeminiClient(customApiKey);
     const item = await generateOptimizedPromptViaApi(ai, {
@@ -1690,6 +1744,16 @@ async function startServer() {
       stepNumber,
       customApiKey,
     } = req.body || {};
+
+    const maybeQueueUserId =
+      typeof req.body?.userId === 'string' && req.body.userId.trim()
+        ? req.body.userId.trim()
+        : customerId !== 'guest'
+        ? customerId
+        : null;
+    if (maybeQueueUserId) {
+      liveDatabase.syncFreeTokenRefill(maybeQueueUserId);
+    }
 
     const routed = resolveSmartTierModel(tier ?? mode, targetAI);
     const ai = getGeminiClient(customApiKey);

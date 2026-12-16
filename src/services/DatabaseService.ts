@@ -15,6 +15,11 @@ import {
   AdminNotificationItem,
   AdminAuditLogEntry,
   PromptProjectThreadRecord,
+  TokenLedgerEntry,
+  FREE_TIER_TOKEN_CAP,
+  FREE_TIER_REFILL_WINDOW_MS,
+  isPaidPackageTitle,
+  isFreeRefillEligibleUser,
   createProductionSaasDatabase,
   authenticateSaasAccount,
   registerCustomerAccount,
@@ -69,7 +74,7 @@ export interface PersistentServerStore {
   updatedAt: string;
 }
 
-export const CURRENT_DB_SCHEMA_VERSION = 4;
+export const CURRENT_DB_SCHEMA_VERSION = 5;
 
 /**
  * Idempotent, strictly non-destructive SQL migrations for PostgreSQL production deployments.
@@ -147,6 +152,15 @@ export const SAFE_PRODUCTION_MIGRATIONS: ReadonlyArray<{
       );
     `,
   },
+  {
+    id: '004_add_free_tier_refill_columns_safely',
+    description:
+      'Non-destructively add has_purchased_subscription and free_token_refill_at columns to users without touching existing balances',
+    sql: `
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS has_purchased_subscription BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS free_token_refill_at VARCHAR(64) DEFAULT NULL;
+    `,
+  },
 ];
 
 const DESTRUCTIVE_DB_PATTERNS = [
@@ -195,12 +209,44 @@ export function mergeNonDestructiveDatabaseState(
   const legacyTicketIds = new Set(['TCK-502', 'TCK-498']);
   const legacyCommentIds = new Set(['cmt-1', 'cmt-2']);
 
-  const preservedUsers = Array.isArray(existingDb.users)
-    ? existingDb.users.filter((u) => u && u.id && !legacyUserIds.has(u.id))
-    : [];
-
   const preservedOrders = Array.isArray(existingDb.orders)
     ? existingDb.orders.filter((o) => o && o.id && !legacyOrderIds.has(o.id))
+    : [];
+
+  const approvedOrders = preservedOrders.filter((o) => o.status === 'approved');
+
+  const preservedUsers = Array.isArray(existingDb.users)
+    ? existingDb.users
+        .filter((u) => u && u.id && !legacyUserIds.has(u.id))
+        .map((u) => {
+          if (u.role === 'admin' || u.id === 'admin-master') {
+            return {
+              ...u,
+              hasPurchasedSubscription: Boolean(u.hasPurchasedSubscription),
+              freeTokenRefillAt: null,
+            };
+          }
+          // Additive migration: infer paid history from existing approved orders or paid package title
+          // without EVER mutating or resetting u.tokens.
+          const inferredPaid =
+            u.hasPurchasedSubscription === true ||
+            !isFreeRefillEligibleUser(
+              { ...u, hasPurchasedSubscription: false },
+              approvedOrders
+            );
+          const validRefillAt =
+            !inferredPaid &&
+            typeof u.freeTokenRefillAt === 'string' &&
+            u.freeTokenRefillAt.trim().length > 0 &&
+            Number.isFinite(Date.parse(u.freeTokenRefillAt))
+              ? u.freeTokenRefillAt
+              : null;
+          return {
+            ...u,
+            hasPurchasedSubscription: inferredPaid,
+            freeTokenRefillAt: validRefillAt,
+          };
+        })
     : [];
 
   const preservedTickets = Array.isArray(existingDb.tickets)
@@ -246,6 +292,11 @@ export function mergeNonDestructiveDatabaseState(
     threadsByUser:
       existingDb.threadsByUser && typeof existingDb.threadsByUser === 'object'
         ? existingDb.threadsByUser
+        : {},
+    tokenLedgerByUser:
+      existingDb.tokenLedgerByUser &&
+      typeof existingDb.tokenLedgerByUser === 'object'
+        ? existingDb.tokenLedgerByUser
         : {},
     articles: preservedArticles,
     settings: preservedSettings,
@@ -633,6 +684,237 @@ export class PersistentDatabaseService {
     };
   }
 
+  // ===========================================================================
+  // FREE-TIER 24-HOUR TOKEN REPLENISHMENT (STRICT CAP = 10, NO DAILY STACKING)
+  // ===========================================================================
+
+  /**
+   * Idempotently evaluates and applies the 24-hour free-tier token top-up back to 10 tokens.
+   * Rules enforced:
+   *  - Applies ONLY to regular free-tier customers with no purchased subscription/package.
+   *  - Never stacks above 10 tokens; if balance >= 10, clears timer and adds 0.
+   *  - If balance < 10 and now >= freeTokenRefillAt, tops up to exactly 10 (delta = 10 - balance),
+   *    clears freeTokenRefillAt = null, and appends a 'free_refill' token ledger entry.
+   *  - Paid/subscribed users and admins NEVER receive free refills and always have freeTokenRefillAt = null.
+   */
+  public syncFreeTokenRefill(
+    userId: string,
+    now?: Date | number
+  ): {
+    user: SaasUser | null;
+    refilled: boolean;
+    deltaAdded: number;
+    isFreeRefillEligible: boolean;
+    freeTokenRefillAt: string | null;
+  } {
+    const cleanId = (userId || '').trim();
+    if (!cleanId || cleanId === 'admin-master' || cleanId === 'guest' || cleanId === 'guest-client') {
+      return {
+        user: null,
+        refilled: false,
+        deltaAdded: 0,
+        isFreeRefillEligible: false,
+        freeTokenRefillAt: null,
+      };
+    }
+
+    const user = this.store.db.users.find((u) => u.id === cleanId);
+    if (!user) {
+      return {
+        user: null,
+        refilled: false,
+        deltaAdded: 0,
+        isFreeRefillEligible: false,
+        freeTokenRefillAt: null,
+      };
+    }
+
+    const nowMs =
+      typeof now === 'number'
+        ? now
+        : now instanceof Date
+        ? now.getTime()
+        : Date.now();
+
+    if (user.role === 'admin') {
+      if (user.freeTokenRefillAt) {
+        const cleanedAdmin: SaasUser = { ...user, freeTokenRefillAt: null };
+        this.store.db.users = this.store.db.users.map((u) =>
+          u.id === user.id ? cleanedAdmin : u
+        );
+        this.saveToDisk();
+        return {
+          user: cleanedAdmin,
+          refilled: false,
+          deltaAdded: 0,
+          isFreeRefillEligible: false,
+          freeTokenRefillAt: null,
+        };
+      }
+      return {
+        user,
+        refilled: false,
+        deltaAdded: 0,
+        isFreeRefillEligible: false,
+        freeTokenRefillAt: null,
+      };
+    }
+
+    const eligible = isFreeRefillEligibleUser(user, this.store.db.orders);
+    if (!eligible) {
+      if (user.hasPurchasedSubscription !== true || user.freeTokenRefillAt !== null) {
+        const normalizedPaid: SaasUser = {
+          ...user,
+          hasPurchasedSubscription: true,
+          freeTokenRefillAt: null,
+        };
+        this.store.db.users = this.store.db.users.map((u) =>
+          u.id === user.id ? normalizedPaid : u
+        );
+        this.saveToDisk();
+        return {
+          user: normalizedPaid,
+          refilled: false,
+          deltaAdded: 0,
+          isFreeRefillEligible: false,
+          freeTokenRefillAt: null,
+        };
+      }
+      return {
+        user,
+        refilled: false,
+        deltaAdded: 0,
+        isFreeRefillEligible: false,
+        freeTokenRefillAt: null,
+      };
+    }
+
+    // Eligible free-tier user with >= 10 tokens: never stack, ensure timer is cleared
+    if (user.tokens >= FREE_TIER_TOKEN_CAP) {
+      if (user.freeTokenRefillAt !== null && user.freeTokenRefillAt !== undefined) {
+        const clearedUser: SaasUser = {
+          ...user,
+          freeTokenRefillAt: null,
+        };
+        this.store.db.users = this.store.db.users.map((u) =>
+          u.id === user.id ? clearedUser : u
+        );
+        this.saveToDisk();
+        return {
+          user: clearedUser,
+          refilled: false,
+          deltaAdded: 0,
+          isFreeRefillEligible: true,
+          freeTokenRefillAt: null,
+        };
+      }
+      return {
+        user,
+        refilled: false,
+        deltaAdded: 0,
+        isFreeRefillEligible: true,
+        freeTokenRefillAt: null,
+      };
+    }
+
+    // Eligible free-tier user with balance < 10
+    const parsedRefillAtMs = user.freeTokenRefillAt
+      ? Date.parse(user.freeTokenRefillAt)
+      : NaN;
+
+    if (Number.isFinite(parsedRefillAtMs)) {
+      if (nowMs >= parsedRefillAtMs) {
+        const deltaAdded = Math.max(0, FREE_TIER_TOKEN_CAP - user.tokens);
+        const updatedUser: SaasUser = {
+          ...user,
+          tokens: FREE_TIER_TOKEN_CAP,
+          freeTokenRefillAt: null,
+        };
+        const nowDate = new Date(nowMs);
+        const ledgerEntry: TokenLedgerEntry = {
+          id: `ldg-refill-${nowMs}-${Math.floor(100 + Math.random() * 899)}`,
+          userId: user.id,
+          type: 'free_refill',
+          titleFa: `شارژ مجدد رایگان ۲۴ ساعته (+${deltaAdded} توکن تا سقف ۱۰ توکن)`,
+          titleEn: `24h Free-Tier Refill (+${deltaAdded} tokens back to 10)`,
+          delta: deltaAdded,
+          balanceAfter: FREE_TIER_TOKEN_CAP,
+          createdAt: nowDate.toLocaleDateString('fa-IR'),
+          createdAtIso: nowDate.toISOString(),
+        };
+        const prevLedgerMap = this.store.db.tokenLedgerByUser || {};
+        const prevUserLedger = Array.isArray(prevLedgerMap[user.id])
+          ? prevLedgerMap[user.id]
+          : [];
+
+        this.store.db = {
+          ...this.store.db,
+          users: this.store.db.users.map((u) =>
+            u.id === user.id ? updatedUser : u
+          ),
+          tokenLedgerByUser: {
+            ...prevLedgerMap,
+            [user.id]: [ledgerEntry, ...prevUserLedger].slice(0, 100),
+          },
+        };
+        this.saveToDisk();
+
+        return {
+          user: updatedUser,
+          refilled: true,
+          deltaAdded,
+          isFreeRefillEligible: true,
+          freeTokenRefillAt: null,
+        };
+      }
+
+      // Active 24h window still in progress — never reset or delay
+      return {
+        user,
+        refilled: false,
+        deltaAdded: 0,
+        isFreeRefillEligible: true,
+        freeTokenRefillAt: user.freeTokenRefillAt || null,
+      };
+    }
+
+    // Legacy free-tier user already below 10 tokens with no active refill timestamp yet:
+    // anchor a persistent 24h refill deadline without granting immediate extra tokens.
+    const anchoredRefillAt = new Date(
+      nowMs + FREE_TIER_REFILL_WINDOW_MS
+    ).toISOString();
+    const anchoredUser: SaasUser = {
+      ...user,
+      freeTokenRefillAt: anchoredRefillAt,
+    };
+    this.store.db.users = this.store.db.users.map((u) =>
+      u.id === user.id ? anchoredUser : u
+    );
+    this.saveToDisk();
+
+    return {
+      user: anchoredUser,
+      refilled: false,
+      deltaAdded: 0,
+      isFreeRefillEligible: true,
+      freeTokenRefillAt: anchoredRefillAt,
+    };
+  }
+
+  /**
+   * Synchronizes all customer accounts for due free-tier refills.
+   * Only writes to disk when at least one user actually changes.
+   */
+  public syncAllUsersFreeTokenRefills(now?: Date | number): number {
+    let refilledCount = 0;
+    const userIds = this.store.db.users.map((u) => u.id);
+    for (const id of userIds) {
+      const res = this.syncFreeTokenRefill(id, now);
+      if (res.refilled) refilledCount += 1;
+    }
+    return refilledCount;
+  }
+
   /**
    * Atomically validates and deducts tokens for a prompt generation request.
    * Enforces strict database token deduction for authenticated users and 10-token lifetime cap for guests.
@@ -644,12 +926,16 @@ export class PersistentDatabaseService {
     ip?: string;
     cookieGuestId?: string;
     headerGuestId?: string;
+    now?: Date | number;
   }): {
     allowed: boolean;
     cost: number;
     remainingTokens: number;
     cookieGuestId?: string;
     user?: SaasUser;
+    freeTokenRefillAt?: string | null;
+    isFreeRefillEligible?: boolean;
+    refilledBeforeDeduction?: boolean;
     errorCode?:
       | 'GUEST_TOKENS_EXHAUSTED'
       | 'INSUFFICIENT_USER_TOKENS'
@@ -658,6 +944,12 @@ export class PersistentDatabaseService {
     errorEn?: string;
   } {
     const cost = MODE_TOKEN_COSTS[params.mode] ?? 1;
+    const nowMs =
+      typeof params.now === 'number'
+        ? params.now
+        : params.now instanceof Date
+        ? params.now.getTime()
+        : Date.now();
 
     // 1. Master Admin has unlimited tokens
     if (params.isAdmin || params.userId === 'admin-master') {
@@ -668,6 +960,8 @@ export class PersistentDatabaseService {
         allowed: true,
         cost,
         remainingTokens: 9999,
+        freeTokenRefillAt: null,
+        isFreeRefillEligible: false,
       };
     }
 
@@ -681,6 +975,8 @@ export class PersistentDatabaseService {
             allowed: false,
             cost,
             remainingTokens: 0,
+            freeTokenRefillAt: null,
+            isFreeRefillEligible: false,
             errorCode: 'USER_BANNED',
             errorFa: 'حساب کاربری شما توسط مدیریت مسدود شده است.',
             errorEn: 'Your account has been suspended by the administrator.',
@@ -696,27 +992,58 @@ export class PersistentDatabaseService {
             cost,
             remainingTokens: user.tokens,
             user,
+            freeTokenRefillAt: null,
+            isFreeRefillEligible: false,
           };
         }
 
-        if (!canAffordMode(user.tokens, params.mode)) {
+        // Sync any due 24h free-tier refill BEFORE checking balance so a user at 0 tokens
+        // whose 24h window just elapsed immediately refills to 10 and succeeds seamlessly.
+        const refillSync = this.syncFreeTokenRefill(cleanUserId, nowMs);
+        const activeUser = refillSync.user || user;
+
+        if (!canAffordMode(activeUser.tokens, params.mode)) {
           return {
             allowed: false,
             cost,
-            remainingTokens: user.tokens,
+            remainingTokens: activeUser.tokens,
+            user: activeUser,
+            freeTokenRefillAt: activeUser.freeTokenRefillAt ?? null,
+            isFreeRefillEligible: refillSync.isFreeRefillEligible,
+            refilledBeforeDeduction: refillSync.refilled,
             errorCode: 'INSUFFICIENT_USER_TOKENS',
-            errorFa: `موجودی توکن حساب شما (${user.tokens} توکن) برای این حالت (${cost} توکن) کافی نیست. لطفاً بسته توکن تهیه نمایید.`,
-            errorEn: `Insufficient token balance (${user.tokens} tokens left; ${cost} required). Please top up your package.`,
+            errorFa: `موجودی توکن حساب شما (${activeUser.tokens} توکن) برای این حالت (${cost} توکن) کافی نیست. لطفاً بسته توکن تهیه نمایید.`,
+            errorEn: `Insufficient token balance (${activeUser.tokens} tokens left; ${cost} required). Please top up your package.`,
           };
         }
 
-        const deduction = deductModeTokens(user.tokens, params.mode);
+        const deduction = deductModeTokens(activeUser.tokens, params.mode);
+
+        // Free-tier 24h refill anchor:
+        // - Start timer ONLY when eligible free user's balance drops below 10 AND no timer is active.
+        // - Never reset/delay an already-active freeTokenRefillAt on subsequent usage.
+        // - Paid users always keep freeTokenRefillAt = null.
+        let nextFreeTokenRefillAt: string | null = null;
+        if (
+          refillSync.isFreeRefillEligible &&
+          deduction.newBalance < FREE_TIER_TOKEN_CAP
+        ) {
+          const existingValid =
+            typeof activeUser.freeTokenRefillAt === 'string' &&
+            activeUser.freeTokenRefillAt.trim().length > 0 &&
+            Number.isFinite(Date.parse(activeUser.freeTokenRefillAt));
+          nextFreeTokenRefillAt = existingValid
+            ? activeUser.freeTokenRefillAt!
+            : new Date(nowMs + FREE_TIER_REFILL_WINDOW_MS).toISOString();
+        }
+
         const updatedUser: SaasUser = {
-          ...user,
+          ...activeUser,
           tokens: deduction.newBalance,
+          freeTokenRefillAt: nextFreeTokenRefillAt,
         };
         this.store.db.users = this.store.db.users.map((u) =>
-          u.id === user.id ? updatedUser : u
+          u.id === activeUser.id ? updatedUser : u
         );
         this.store.totalPromptsGenerated += 1;
         this.store.totalTokensConsumed += cost;
@@ -727,6 +1054,9 @@ export class PersistentDatabaseService {
           cost,
           remainingTokens: updatedUser.tokens,
           user: updatedUser,
+          freeTokenRefillAt: updatedUser.freeTokenRefillAt ?? null,
+          isFreeRefillEligible: refillSync.isFreeRefillEligible,
+          refilledBeforeDeduction: refillSync.refilled,
         };
       }
     }
@@ -789,9 +1119,11 @@ export class PersistentDatabaseService {
   public loginWithCredentials(identifier: string, password: string) {
     const res = authenticateSaasAccount(this.store.db, identifier, password);
     if (res.success && res.user && res.user.id !== 'admin-master') {
+      const synced = this.syncFreeTokenRefill(res.user.id);
+      const baseUser = synced.user || res.user;
       const nowIso = new Date().toISOString();
       const updatedUser: SaasUser = {
-        ...res.user,
+        ...baseUser,
         lastLoginAt: nowIso,
       };
       this.store.db.users = this.store.db.users.map((u) =>
@@ -810,7 +1142,7 @@ export class PersistentDatabaseService {
     };
   }
 
-  public getUserById(userId: string): SaasUser | null {
+  public getUserById(userId: string, now?: Date | number): SaasUser | null {
     const cleanId = (userId || '').trim();
     if (!cleanId) return null;
     if (cleanId === 'admin-master') {
@@ -829,9 +1161,17 @@ export class PersistentDatabaseService {
         totalValidityDays: 365,
         status: 'active',
         createdAt: '۱۴۰۵/۰۱/۰۱',
+        hasPurchasedSubscription: false,
+        freeTokenRefillAt: null,
       };
     }
-    return this.store.db.users.find((u) => u.id === cleanId) || null;
+    const existing = this.store.db.users.find((u) => u.id === cleanId);
+    if (!existing) return null;
+    if (existing.role === 'customer') {
+      const synced = this.syncFreeTokenRefill(cleanId, now);
+      return synced.user || existing;
+    }
+    return existing;
   }
 
   public registerCustomer(input: {
@@ -865,6 +1205,15 @@ export class PersistentDatabaseService {
     const res = provisionOrFetchGoogleUser(this.store.db, input);
     if (res.success && res.updatedDb) {
       this.store.db = res.updatedDb;
+      if (res.user && res.user.role === 'customer') {
+        const synced = this.syncFreeTokenRefill(res.user.id);
+        this.saveToDisk();
+        return {
+          ...res,
+          user: synced.user || res.user,
+          state: this.store.db,
+        };
+      }
       this.saveToDisk();
     }
     return {
@@ -945,6 +1294,30 @@ export class PersistentDatabaseService {
         ? cleanUserFields.status
         : target.status;
 
+    const resolvedTitleFa =
+      typeof cleanUserFields.activePackageTitleFa === 'string' &&
+      cleanUserFields.activePackageTitleFa.trim()
+        ? cleanUserFields.activePackageTitleFa.trim()
+        : target.activePackageTitleFa;
+    const resolvedTitleEn =
+      typeof cleanUserFields.activePackageTitleEn === 'string' &&
+      cleanUserFields.activePackageTitleEn.trim()
+        ? cleanUserFields.activePackageTitleEn.trim()
+        : target.activePackageTitleEn;
+
+    const isPaidAfterUpdate =
+      resolvedRole !== 'admin' &&
+      (cleanUserFields.hasPurchasedSubscription === true ||
+        target.hasPurchasedSubscription === true ||
+        isPaidPackageTitle(resolvedTitleFa, resolvedTitleEn));
+
+    const resolvedFreeTokenRefillAt =
+      resolvedRole === 'admin' ||
+      isPaidAfterUpdate ||
+      resolvedTokens >= FREE_TIER_TOKEN_CAP
+        ? null
+        : target.freeTokenRefillAt ?? null;
+
     const merged: SaasUser = {
       ...target,
       ...cleanUserFields,
@@ -958,16 +1331,13 @@ export class PersistentDatabaseService {
           0,
         resolvedDays
       ),
-      activePackageTitleFa:
-        typeof cleanUserFields.activePackageTitleFa === 'string' &&
-        cleanUserFields.activePackageTitleFa.trim()
-          ? cleanUserFields.activePackageTitleFa.trim()
-          : target.activePackageTitleFa,
-      activePackageTitleEn:
-        typeof cleanUserFields.activePackageTitleEn === 'string' &&
-        cleanUserFields.activePackageTitleEn.trim()
-          ? cleanUserFields.activePackageTitleEn.trim()
-          : target.activePackageTitleEn,
+      activePackageTitleFa: resolvedTitleFa,
+      activePackageTitleEn: resolvedTitleEn,
+      hasPurchasedSubscription:
+        resolvedRole === 'admin'
+          ? Boolean(target.hasPurchasedSubscription)
+          : isPaidAfterUpdate,
+      freeTokenRefillAt: resolvedFreeTokenRefillAt,
     };
 
     this.store.db = {

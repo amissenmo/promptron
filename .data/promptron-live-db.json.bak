@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 4,
+  "schemaVersion": 5,
   "db": {
     "users": [],
     "packages": [
@@ -101,6 +101,32 @@
     ],
     "tickets": [],
     "notifications": [
+      {
+        "id": "notif-1797415390165",
+        "type": "registration",
+        "titleFa": "ثبت‌نام کاربر جدید: Sara Azimi (refill_ui_1797415390@example.com)",
+        "titleEn": "New User Registered: Sara Azimi (refill_ui_1797415390@example.com)",
+        "detailFa": "نام کاربری: refillui_1797415390 | موبایل: 09127415390 | ۱۰ توکن هدیه و ۷ روز اعتبار فعال شد.",
+        "detailEn": "Username: refillui_1797415390 | Mobile: 09127415390 | 10 free tokens & 7 trial days activated.",
+        "targetEmail": "nextron.team@gmail.com",
+        "createdAt": "۱۴۰۵/۹/۲۵",
+        "read": false,
+        "targetModule": "users",
+        "targetEntityId": "usr-1797415390165"
+      },
+      {
+        "id": "notif-1797415280510",
+        "type": "registration",
+        "titleFa": "ثبت‌نام کاربر جدید: Refill Tester (refill_e2e_1797415280@example.com)",
+        "titleEn": "New User Registered: Refill Tester (refill_e2e_1797415280@example.com)",
+        "detailFa": "نام کاربری: refille2e_1797415280 | موبایل: 09127415280 | ۱۰ توکن هدیه و ۷ روز اعتبار فعال شد.",
+        "detailEn": "Username: refille2e_1797415280 | Mobile: 09127415280 | 10 free tokens & 7 trial days activated.",
+        "targetEmail": "nextron.team@gmail.com",
+        "createdAt": "۱۴۰۵/۹/۲۵",
+        "read": false,
+        "targetModule": "users",
+        "targetEntityId": "usr-1797415280510"
+      },
       {
         "id": "notif-1796914450083-593",
         "type": "order_approved",
@@ -376,9 +402,130 @@
           "title": "Write a Redis rate limiter",
           "saved": false
         }
+      ],
+      "usr-1797415280510": [
+        {
+          "category": "general",
+          "mode": "fast",
+          "targetAI": "chatgpt",
+          "outputLanguage": "English",
+          "userInput": "Quick 3-bullet launch checklist",
+          "concisePrompt": "Create a quick 3-bullet launch checklist for a product launch.",
+          "comprehensivePrompt": "As a Product Launch Specialist, generate a concise 3-bullet checklist for a successful product launch. Ensure the checklist includes key steps such as market readiness, team alignment, and promotional strategies. Format each bullet point clearly and provide actionable items to ensure clarity and effectiveness.",
+          "tokenSavingsPercent": 64,
+          "tokenCost": 1,
+          "suggestedFollowUps": [
+            {
+              "id": "followup-edge-cases",
+              "kind": "followup",
+              "categoryTag": "Stress Test",
+              "labelFa": "تست موارد مرزی و سناریوهای شکست",
+              "labelEn": "Stress-Test Edge Cases & Failure Modes",
+              "promptTextFa": "در ادامه خروجی قبلی برای «Quick 3-bullet launch checklist»، سخت‌ترین موارد مرزی (Edge Cases)، شرایط استثنا و سناریوهای شکست را شناسایی و راه‌حل دقیق هر کدام را اضافه کن",
+              "promptTextEn": "Extending the previous prompt for \"Quick 3-bullet launch checklist\", stress-test the toughest edge cases, boundary inputs, and failure modes with explicit handling rules"
+            },
+            {
+              "id": "followup-implementation",
+              "kind": "followup",
+              "categoryTag": "Execution",
+              "labelFa": "تبدیل به برنامه گام‌به‌گام و مثال واقعی",
+              "labelEn": "Break Into Execution Steps & Example",
+              "promptTextFa": "بر اساس ساختار قبلی، اکنون مراحل پیاده‌سازی دقیق، داده‌ها یا کدهای آماده اجرا و یک سناریوی نمونه کامل و تست‌شده ارائه بده",
+              "promptTextEn": "Building on the prior deliverable, break this down into concrete step-by-step execution instructions with a realistic end-to-end worked example"
+            },
+            {
+              "id": "followup-critique",
+              "kind": "followup",
+              "categoryTag": "Optimization",
+              "labelFa": "نقد سخت‌گیرانه و بهینه‌سازی کیفیت و سرعت",
+              "labelEn": "Critique & Tighten Constraints",
+              "promptTextFa": "به عنوان داور ارشد، پرامپت و خروجی قبلی را بازبینی کن، هرگونه ابهام یا حشو را حذف کن و یک چک‌لیست سخت‌گیرانه راستی‌آزمایی اضافه کن",
+              "promptTextEn": "Act as a principal reviewer: critique the prior output, eliminate ambiguity or bloat, tighten non-negotiable constraints, and append a verification rubric"
+            },
+            {
+              "id": "followup-format",
+              "kind": "followup",
+              "categoryTag": "Format Shift",
+              "labelFa": "تبدیل خروجی به جدول/چک‌لیست یا اسکیمای ساخت‌یافته",
+              "labelEn": "Convert Output to Structured Table / Checklist",
+              "promptTextFa": "محتوای مرحله قبل را به یک خروجی کاملاً ساخت‌یافته شامل جدول مقایسه‌ای، قرارداد ورودی/خروجی و چک‌لیست نهایی آماده تحویل تبدیل کن",
+              "promptTextEn": "Transform the previous output into a crisp structured deliverable with a comparison table, explicit schema, and copy-ready verification checklist"
+            }
+          ],
+          "concatenatedInteractivePayload": "User Request: Quick 3-bullet launch checklist",
+          "tierNumber": 1,
+          "id": "prompt-1797415308032",
+          "createdAt": "۱۴۰۵/۹/۲۵",
+          "routedModel": "gpt-4o-mini",
+          "destinationAgent": "ChatGPT",
+          "pipelineStages": 1,
+          "title": "Quick 3-bullet launch checklist",
+          "saved": false
+        }
+      ],
+      "usr-1797415390165": [
+        {
+          "category": "general",
+          "mode": "fast",
+          "targetAI": "chatgpt",
+          "outputLanguage": "English",
+          "userInput": "Quick 3-bullet launch checklist",
+          "concisePrompt": "Create a quick 3-bullet launch checklist for a product launch.",
+          "comprehensivePrompt": "As a Product Launch Specialist, your task is to create a concise and effective 3-bullet checklist for a successful product launch. Ensure that each bullet point is actionable, clear, and relevant to the launch process. Consider key areas such as marketing readiness, team alignment, and customer engagement. Format the checklist as follows: 1. [Actionable Item] - [Brief Explanation]. 2. [Actionable Item] - [Brief Explanation]. 3. [Actionable Item] - [Brief Explanation]. Focus on clarity and brevity.",
+          "tokenSavingsPercent": 64,
+          "tokenCost": 1,
+          "suggestedFollowUps": [
+            {
+              "id": "followup-edge-cases",
+              "kind": "followup",
+              "categoryTag": "Stress Test",
+              "labelFa": "تست موارد مرزی و سناریوهای شکست",
+              "labelEn": "Stress-Test Edge Cases & Failure Modes",
+              "promptTextFa": "در ادامه خروجی قبلی برای «Quick 3-bullet launch checklist»، سخت‌ترین موارد مرزی (Edge Cases)، شرایط استثنا و سناریوهای شکست را شناسایی و راه‌حل دقیق هر کدام را اضافه کن",
+              "promptTextEn": "Extending the previous prompt for \"Quick 3-bullet launch checklist\", stress-test the toughest edge cases, boundary inputs, and failure modes with explicit handling rules"
+            },
+            {
+              "id": "followup-implementation",
+              "kind": "followup",
+              "categoryTag": "Execution",
+              "labelFa": "تبدیل به برنامه گام‌به‌گام و مثال واقعی",
+              "labelEn": "Break Into Execution Steps & Example",
+              "promptTextFa": "بر اساس ساختار قبلی، اکنون مراحل پیاده‌سازی دقیق، داده‌ها یا کدهای آماده اجرا و یک سناریوی نمونه کامل و تست‌شده ارائه بده",
+              "promptTextEn": "Building on the prior deliverable, break this down into concrete step-by-step execution instructions with a realistic end-to-end worked example"
+            },
+            {
+              "id": "followup-critique",
+              "kind": "followup",
+              "categoryTag": "Optimization",
+              "labelFa": "نقد سخت‌گیرانه و بهینه‌سازی کیفیت و سرعت",
+              "labelEn": "Critique & Tighten Constraints",
+              "promptTextFa": "به عنوان داور ارشد، پرامپت و خروجی قبلی را بازبینی کن، هرگونه ابهام یا حشو را حذف کن و یک چک‌لیست سخت‌گیرانه راستی‌آزمایی اضافه کن",
+              "promptTextEn": "Act as a principal reviewer: critique the prior output, eliminate ambiguity or bloat, tighten non-negotiable constraints, and append a verification rubric"
+            },
+            {
+              "id": "followup-format",
+              "kind": "followup",
+              "categoryTag": "Format Shift",
+              "labelFa": "تبدیل خروجی به جدول/چک‌لیست یا اسکیمای ساخت‌یافته",
+              "labelEn": "Convert Output to Structured Table / Checklist",
+              "promptTextFa": "محتوای مرحله قبل را به یک خروجی کاملاً ساخت‌یافته شامل جدول مقایسه‌ای، قرارداد ورودی/خروجی و چک‌لیست نهایی آماده تحویل تبدیل کن",
+              "promptTextEn": "Transform the previous output into a crisp structured deliverable with a comparison table, explicit schema, and copy-ready verification checklist"
+            }
+          ],
+          "concatenatedInteractivePayload": "User Request: Quick 3-bullet launch checklist",
+          "tierNumber": 1,
+          "id": "prompt-1797415414177",
+          "createdAt": "۱۴۰۵/۹/۲۵",
+          "routedModel": "gpt-4o-mini",
+          "destinationAgent": "ChatGPT",
+          "pipelineStages": 1,
+          "title": "Quick 3-bullet launch checklist",
+          "saved": false
+        }
       ]
     },
     "threadsByUser": {},
+    "tokenLedgerByUser": {},
     "articles": [
       {
         "id": "art-101",
@@ -943,14 +1090,72 @@
       "totalUsed": 10,
       "createdAt": "2026-12-10T20:22:02.136Z",
       "updatedAt": "2026-12-10T20:22:02.136Z"
+    },
+    "cookie:gst_08caa95fe0a64c37ac0b69c0": {
+      "key": "cookie:gst_08caa95fe0a64c37ac0b69c0",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-16T10:00:01.819Z",
+      "updatedAt": "2026-12-16T10:00:01.819Z"
+    },
+    "cookie:fp-mxpynjux-j5zn2r5h": {
+      "key": "cookie:fp-mxpynjux-j5zn2r5h",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-16T10:01:27.374Z",
+      "updatedAt": "2026-12-16T10:01:27.374Z"
+    },
+    "cookie:fp-mxpypuve-r1ftaiul": {
+      "key": "cookie:fp-mxpypuve-r1ftaiul",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-16T10:03:14.959Z",
+      "updatedAt": "2026-12-16T10:03:14.959Z"
+    },
+    "cookie:fp-mxpz35zq-661ju2qg": {
+      "key": "cookie:fp-mxpz35zq-661ju2qg",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-16T10:13:35.897Z",
+      "updatedAt": "2026-12-16T10:13:35.897Z"
+    },
+    "cookie:fp-mxpz547x-5b8v0wz9": {
+      "key": "cookie:fp-mxpz547x-5b8v0wz9",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-16T10:15:06.913Z",
+      "updatedAt": "2026-12-16T10:15:06.913Z"
+    },
+    "cookie:fp-mxpz9at6-bn8qycak": {
+      "key": "cookie:fp-mxpz9at6-bn8qycak",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-16T10:18:22.077Z",
+      "updatedAt": "2026-12-16T10:18:22.077Z"
+    },
+    "cookie:gst_5f708d405c62f07dbe61faa1": {
+      "key": "cookie:gst_5f708d405c62f07dbe61faa1",
+      "tokens": 0,
+      "totalUsed": 10,
+      "createdAt": "2026-12-16T10:23:00.476Z",
+      "updatedAt": "2026-12-16T10:23:00.476Z"
     }
   },
-  "totalPromptsGenerated": 10,
-  "totalTokensConsumed": 24,
+  "totalPromptsGenerated": 12,
+  "totalTokensConsumed": 26,
   "appliedMigrations": [
     "001_init_core_tables_if_not_exists",
     "002_add_national_id_and_oauth_columns_safely",
-    "003_add_ai_engine_config_table"
+    "003_add_ai_engine_config_table",
+    "004_add_free_tier_refill_columns_safely"
   ],
-  "updatedAt": "2026-12-10T20:22:02.136Z"
+  "aiConfig": {
+    "baseUrl": "https://api.gapgpt.ir/v1",
+    "apiKey": "",
+    "tier1Model": "gpt-4o-mini",
+    "tier2Model": "claude-sonnet-4-6",
+    "tier3Model": "claude-opus-4-7",
+    "updatedAt": "2026-12-10T20:22:05.121Z"
+  },
+  "updatedAt": "2026-12-16T10:23:00.477Z"
 }

@@ -43,6 +43,7 @@ import {
   getSupportTicketSchema,
   SupportTicketFormValues,
 } from '../utils/validationSchemas';
+import { FreeTokenRefillCountdown } from './FreeTokenRefillCountdown';
 
 export type DashboardSubTab =
   | 'overview'
@@ -54,6 +55,8 @@ export type DashboardSubTab =
 interface UserDashboardViewProps {
   uiLang: 'fa' | 'en';
   user: SaasUser | null;
+  isFreeRefillEligible?: boolean;
+  onFreeRefillDue?: () => void;
   initialSubTab?: DashboardSubTab;
   prompts: GeneratedPromptItem[];
   orders: PaymentOrder[];
@@ -95,6 +98,8 @@ interface UserDashboardViewProps {
 export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
   uiLang,
   user,
+  isFreeRefillEligible = false,
+  onFreeRefillDue,
   initialSubTab = 'overview',
   prompts,
   orders,
@@ -474,6 +479,14 @@ export const UserDashboardView: React.FC<UserDashboardViewProps> = ({
                           {isFa ? 'توکن' : 'Tokens'}
                         </span>
                       </div>
+                      <FreeTokenRefillCountdown
+                        freeTokenRefillAt={user.freeTokenRefillAt}
+                        isEligible={isFreeRefillEligible}
+                        tokenBalance={user.tokens}
+                        uiLang={uiLang}
+                        onRefillDue={onFreeRefillDue}
+                        variant="card"
+                      />
                     </div>
                     <div className="w-12 h-12 rounded-2xl bg-[#FEF7E0] text-[#F9AB00] flex items-center justify-center shrink-0">
                       <Coins className="w-6 h-6" />

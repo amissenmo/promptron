@@ -14,6 +14,8 @@ import {
 } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
+  setLogLevel,
   doc,
   setDoc,
   getDoc,
@@ -24,10 +26,31 @@ import type { SaasUser } from '../utils/saasStore';
 
 export const firebaseApp = initializeApp(firebaseConfig);
 export const auth = getAuth(firebaseApp);
-export const firestoreDb = getFirestore(
-  firebaseApp,
-  firebaseConfig.firestoreDatabaseId
-);
+
+// Silence noisy internal SDK transport timeout banners on VPN/proxied networks;
+// structured application errors are still explicitly surfaced via handleFirestoreError.
+if (typeof window !== 'undefined') {
+  setLogLevel('silent');
+}
+
+export const firestoreDb = (() => {
+  if (typeof window !== 'undefined') {
+    try {
+      // Force long-polling in browsers to avoid 10s WebChannel streaming hangs behind proxies/VPNs.
+      return initializeFirestore(
+        firebaseApp,
+        {
+          experimentalForceLongPolling: true,
+          ignoreUndefinedProperties: true,
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      return getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+    }
+  }
+  return getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId);
+})();
 
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({
@@ -91,14 +114,22 @@ export function handleFirestoreError(
 }
 
 async function testFirestoreConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
-    await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
+    await Promise.race([
+      getDocFromServer(doc(firestoreDb, 'test', 'connection')),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('firestore-connection-timeout')), 6000)
+      ),
+    ]);
   } catch (error) {
     if (
       error instanceof Error &&
       error.message.includes('the client is offline')
     ) {
-      console.warn('Please check your Firebase configuration.');
+      console.warn('Firestore operating in offline fallback mode; Express backend remains active.');
     }
   }
 }
@@ -112,31 +143,37 @@ if (typeof window !== 'undefined') {
  */
 export async function syncUserToFirestore(user: SaasUser): Promise<void> {
   if (!auth.currentUser || auth.currentUser.uid !== user.id) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
-    const existingSnap = await getDoc(doc(firestoreDb, 'users', user.id));
-    if (!existingSnap.exists()) {
-      await setDoc(doc(firestoreDb, 'users', user.id), {
-        id: user.id,
-        role: user.role,
-        fullName: user.fullName,
-        username: user.username,
-        email: user.email,
-        mobile: user.mobile || '',
-        nationalId: user.nationalId || '',
-        bio: user.bio || '',
-        photoUrl: user.photoUrl || '',
-        authProvider: user.authProvider || 'google',
-        tokens: Math.min(10, user.tokens),
-        activePackageTitleFa: user.activePackageTitleFa,
-        activePackageTitleEn: user.activePackageTitleEn,
-        remainingDays: user.remainingDays,
-        totalValidityDays: user.totalValidityDays,
-        status: user.status,
-        createdAt: user.createdAt,
-      });
-    }
+    await Promise.race([
+      (async () => {
+        const existingSnap = await getDoc(doc(firestoreDb, 'users', user.id));
+        if (!existingSnap.exists()) {
+          await setDoc(doc(firestoreDb, 'users', user.id), {
+            id: user.id,
+            role: user.role,
+            fullName: user.fullName,
+            username: user.username,
+            email: user.email,
+            mobile: user.mobile || '',
+            nationalId: user.nationalId || '',
+            bio: user.bio || '',
+            photoUrl: user.photoUrl || '',
+            authProvider: user.authProvider || 'google',
+            tokens: Math.min(10, user.tokens),
+            activePackageTitleFa: user.activePackageTitleFa,
+            activePackageTitleEn: user.activePackageTitleEn,
+            remainingDays: user.remainingDays,
+            totalValidityDays: user.totalValidityDays,
+            status: user.status,
+            createdAt: user.createdAt,
+          });
+        }
+      })(),
+      new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+    ]);
   } catch {
-    // Backend API remains authoritative if Firestore write rule restricts non-admin fields
+    // Backend API remains authoritative if Firestore write rule or network restricts access
   }
 }
 

@@ -23,6 +23,7 @@ import { SaasUser, AdminNotificationItem } from '../utils/saasStore';
 import { formatCleanHeaderUserName } from '../utils/uiHelpers';
 import { DashboardSubTab } from './UserDashboardView';
 import { DedicatedPageId } from './DedicatedContentPage';
+import { FreeTokenRefillCountdown } from './FreeTokenRefillCountdown';
 
 export type ActiveViewId =
   | 'studio'
@@ -45,6 +46,8 @@ interface HeaderProps {
   remainingDays: number;
   apiConnected: boolean;
   user: SaasUser | null;
+  isFreeRefillEligible?: boolean;
+  onFreeRefillDue?: () => void;
   pendingOrdersCount: number;
   openTicketsCount: number;
   notifications?: AdminNotificationItem[];
@@ -64,6 +67,8 @@ export const Header: React.FC<HeaderProps> = ({
   onSelectView,
   tokenBalance,
   user,
+  isFreeRefillEligible = false,
+  onFreeRefillDue,
   pendingOrdersCount,
   openTicketsCount,
   notifications = [],
@@ -534,6 +539,14 @@ export const Header: React.FC<HeaderProps> = ({
                             ? `موجودی: ${formatNum(tokenBalance)} توکن`
                             : `Balance: ${tokenBalance} Tokens`}
                         </div>
+                        <FreeTokenRefillCountdown
+                          freeTokenRefillAt={user.freeTokenRefillAt}
+                          isEligible={isFreeRefillEligible}
+                          tokenBalance={tokenBalance}
+                          uiLang={uiLang}
+                          onRefillDue={onFreeRefillDue}
+                          variant="compact"
+                        />
                       </div>
                     </div>
                   ) : (

@@ -2725,7 +2725,401 @@ test('ParsPack S2I Deployment: resolvePersistentDataDir follows strict priority 
   }
 });
 
+test('Free-tier 24h token replenishment: enforces cap=10, no daily stacking, anchor preservation, and zero free refills for paid users', async () => {
+  const fs = await import('fs');
+  const os = await import('os');
+  const path = await import('path');
+  const { PersistentDatabaseService } = await import(
+    '../services/DatabaseService.ts'
+  );
+  const {
+    FREE_TIER_TOKEN_CAP,
+    FREE_TIER_REFILL_WINDOW_MS,
+    formatFreeRefillCountdown,
+  } = await import('./saasStore.ts');
 
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'promptron-refill-test-'));
+  const validReceipt =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
+  try {
+    const db = new PersistentDatabaseService({ persistToDisk: true, dataDir: tmpDir });
+    const t0 = Date.parse('2026-10-01T10:00:00.000Z');
+    const HOUR = 60 * 60 * 1000;
+    const MINUTE = 60 * 1000;
 
+    // Helper to register a fresh free customer
+    const registerUser = (suffix: string) => {
+      const res = db.registerCustomer({
+        fullName: `Free Tester ${suffix}`,
+        username: `freetester_${suffix}`,
+        email: `freetester_${suffix}@example.com`,
+        mobile: `091200000${suffix.padStart(2, '0')}`,
+        password: 'password123',
+        confirmPassword: 'password123',
+      });
+      assert.equal(res.success, true);
+      assert.ok(res.newUser);
+      assert.equal(res.newUser!.tokens, FREE_TIER_TOKEN_CAP);
+      assert.equal(res.newUser!.hasPurchasedSubscription, false);
+      assert.equal(res.newUser!.freeTokenRefillAt, null);
+      return res.newUser!;
+    };
 
+    // -------------------------------------------------------------------------
+    // Scenario 1: Free user with 10 tokens after 24h+ stays at 10 (never 20)
+    // -------------------------------------------------------------------------
+    const u1 = registerUser('01');
+    const s1 = db.syncFreeTokenRefill(u1.id, t0 + 48 * HOUR);
+    assert.equal(s1.refilled, false);
+    assert.equal(s1.deltaAdded, 0);
+    assert.equal(s1.user?.tokens, 10);
+    assert.equal(s1.freeTokenRefillAt, null);
+    assert.equal(s1.isFreeRefillEligible, true);
+
+    // -------------------------------------------------------------------------
+    // Scenario 2: Free user spends 1 token (9 left) -> stays 9 at T+23h59m -> becomes exactly 10 at T+24h, timer clears
+    // -------------------------------------------------------------------------
+    const u2 = registerUser('02');
+    const d2 = db.deductTokensForGeneration({
+      userId: u2.id,
+      mode: 'fast', // 1 token
+      now: t0,
+    });
+    assert.equal(d2.allowed, true);
+    assert.equal(d2.remainingTokens, 9);
+    assert.equal(d2.isFreeRefillEligible, true);
+    assert.equal(
+      d2.freeTokenRefillAt,
+      new Date(t0 + FREE_TIER_REFILL_WINDOW_MS).toISOString()
+    );
+
+    const s2Before = db.syncFreeTokenRefill(u2.id, t0 + 23 * HOUR + 59 * MINUTE);
+    assert.equal(s2Before.refilled, false);
+    assert.equal(s2Before.user?.tokens, 9);
+    assert.equal(s2Before.freeTokenRefillAt, d2.freeTokenRefillAt);
+
+    const s2At24h = db.syncFreeTokenRefill(u2.id, t0 + 24 * HOUR);
+    assert.equal(s2At24h.refilled, true);
+    assert.equal(s2At24h.deltaAdded, 1);
+    assert.equal(s2At24h.user?.tokens, 10);
+    assert.equal(s2At24h.freeTokenRefillAt, null);
+
+    // Idempotent: calling sync again at T+72h must NOT stack above 10
+    const s2After = db.syncFreeTokenRefill(u2.id, t0 + 72 * HOUR);
+    assert.equal(s2After.refilled, false);
+    assert.equal(s2After.user?.tokens, 10);
+    assert.equal(s2After.freeTokenRefillAt, null);
+
+    const u2Ledger = db.getState().tokenLedgerByUser?.[u2.id] || [];
+    assert.equal(u2Ledger.length, 1);
+    assert.equal(u2Ledger[0].type, 'free_refill');
+    assert.equal(u2Ledger[0].delta, 1);
+    assert.equal(u2Ledger[0].balanceAfter, 10);
+
+    // -------------------------------------------------------------------------
+    // Scenario 3: Free user spends all 10 tokens (0 left) -> refills to exactly 10 at T+24h
+    // AND attempting generation right at T+24h refills to 10 first & succeeds!
+    // -------------------------------------------------------------------------
+    const u3 = registerUser('03');
+    assert.equal(
+      db.deductTokensForGeneration({ userId: u3.id, mode: 'advanced', now: t0 }).remainingTokens,
+      2
+    );
+    assert.equal(
+      db.deductTokensForGeneration({ userId: u3.id, mode: 'fast', now: t0 + HOUR }).remainingTokens,
+      1
+    );
+    const d3Zero = db.deductTokensForGeneration({
+      userId: u3.id,
+      mode: 'fast',
+      now: t0 + 2 * HOUR,
+    });
+    assert.equal(d3Zero.allowed, true);
+    assert.equal(d3Zero.remainingTokens, 0);
+
+    // Blocked at T+10h (0 tokens)
+    const d3Blocked = db.deductTokensForGeneration({
+      userId: u3.id,
+      mode: 'fast',
+      now: t0 + 10 * HOUR,
+    });
+    assert.equal(d3Blocked.allowed, false);
+    assert.equal(d3Blocked.errorCode, 'INSUFFICIENT_USER_TOKENS');
+    assert.equal(d3Blocked.remainingTokens, 0);
+
+    // At T+24h, generation automatically refills 0 -> 10 first, then deducts 1 -> 9
+    const d3At24h = db.deductTokensForGeneration({
+      userId: u3.id,
+      mode: 'fast',
+      now: t0 + 24 * HOUR,
+    });
+    assert.equal(d3At24h.allowed, true);
+    assert.equal(d3At24h.refilledBeforeDeduction, true);
+    assert.equal(d3At24h.remainingTokens, 9);
+    assert.equal(
+      d3At24h.freeTokenRefillAt,
+      new Date(t0 + 48 * HOUR).toISOString()
+    );
+    const u3Ledger = db.getState().tokenLedgerByUser?.[u3.id] || [];
+    assert.equal(u3Ledger[0].type, 'free_refill');
+    assert.equal(u3Ledger[0].delta, 10);
+    assert.equal(u3Ledger[0].balanceAfter, 10);
+
+    // -------------------------------------------------------------------------
+    // Scenario 4: Subsequent usage during active 24h window MUST NOT reset/delay timer
+    // -------------------------------------------------------------------------
+    const u4 = registerUser('04');
+    // Spend 2 tokens at T=0 (1 + 1) -> timer anchored to T+24h
+    const d4a = db.deductTokensForGeneration({ userId: u4.id, mode: 'fast', now: t0 });
+    const anchorT24 = new Date(t0 + 24 * HOUR).toISOString();
+    assert.equal(d4a.freeTokenRefillAt, anchorT24);
+    db.deductTokensForGeneration({ userId: u4.id, mode: 'fast', now: t0 + 5 * MINUTE });
+
+    // Spend 3 more tokens at T+5h (interactive=3) -> 5 left, timer MUST STAY anchored to T+24h (NOT T+29h)
+    const d4b = db.deductTokensForGeneration({
+      userId: u4.id,
+      mode: 'interactive',
+      now: t0 + 5 * HOUR,
+    });
+    assert.equal(d4b.remainingTokens, 5);
+    assert.equal(d4b.freeTokenRefillAt, anchorT24);
+
+    // At T+24h refills back to 10 (delta = 5)
+    const s4 = db.syncFreeTokenRefill(u4.id, t0 + 24 * HOUR);
+    assert.equal(s4.refilled, true);
+    assert.equal(s4.deltaAdded, 5);
+    assert.equal(s4.user?.tokens, 10);
+    assert.equal(s4.freeTokenRefillAt, null);
+
+    // -------------------------------------------------------------------------
+    // Scenarios 5 & 6: Paid/subscribed user spends from 50 -> 30 -> 4 -> 0 -> NEVER auto-refills
+    // -------------------------------------------------------------------------
+    const u5 = registerUser('05');
+    const pkgStarter = db.getState().packages[0]; // 50 tokens
+    assert.ok(pkgStarter);
+    const order5 = db.createPaymentOrder({
+      userId: u5.id,
+      packageId: pkgStarter.id,
+      depositorName: u5.fullName,
+      cardLast4: '4321',
+      trackingCode: 'TRK-PAID-005',
+      paymentDateTime: '1405/07/28 12:00',
+      receiptImageDataUrl: validReceipt,
+      paidAmountToman: pkgStarter.priceToman,
+    });
+    assert.equal(order5.success, true);
+    const approved5 = db.approveOrder(order5.order!.id, 'Admin');
+    assert.equal(approved5.success, true);
+    assert.equal(approved5.user?.hasPurchasedSubscription, true);
+    assert.equal(approved5.user?.freeTokenRefillAt, null);
+    const balanceAfterBuy = approved5.user!.tokens; // 10 + 50 = 60
+
+    // Set to 50 and spend 20 (30 left) -> remains 30 after 48h
+    db.updateUserByAdmin(u5.id, { tokens: 50 }, 'Admin');
+    db.deductTokensForGeneration({ userId: u5.id, mode: 'advanced', now: t0 }); // 42
+    db.deductTokensForGeneration({ userId: u5.id, mode: 'advanced', now: t0 + HOUR }); // 34
+    db.deductTokensForGeneration({ userId: u5.id, mode: 'interactive', now: t0 + 2 * HOUR }); // 31
+    const d5To30 = db.deductTokensForGeneration({ userId: u5.id, mode: 'fast', now: t0 + 3 * HOUR }); // 30
+    assert.equal(d5To30.remainingTokens, 30);
+    assert.equal(d5To30.isFreeRefillEligible, false);
+    assert.equal(d5To30.freeTokenRefillAt, null);
+    assert.ok(balanceAfterBuy > 50);
+
+    const s5At30 = db.syncFreeTokenRefill(u5.id, t0 + 48 * HOUR);
+    assert.equal(s5At30.refilled, false);
+    assert.equal(s5At30.user?.tokens, 30);
+    assert.equal(s5At30.freeTokenRefillAt, null);
+
+    // Scenario 6: Paid user drops below 10 (4 left, then 0 left) -> NEVER refills after 24h+
+    db.updateUserByAdmin(u5.id, { tokens: 5 }, 'Admin');
+    const d5To4 = db.deductTokensForGeneration({ userId: u5.id, mode: 'fast', now: t0 });
+    assert.equal(d5To4.remainingTokens, 4);
+    assert.equal(d5To4.freeTokenRefillAt, null);
+    assert.equal(d5To4.isFreeRefillEligible, false);
+
+    const s5At4 = db.syncFreeTokenRefill(u5.id, t0 + 36 * HOUR);
+    assert.equal(s5At4.refilled, false);
+    assert.equal(s5At4.user?.tokens, 4);
+    assert.equal(s5At4.freeTokenRefillAt, null);
+
+    // Spend remaining 4 -> 0 tokens
+    db.deductTokensForGeneration({ userId: u5.id, mode: 'interactive', now: t0 + 37 * HOUR });
+    const d5To0 = db.deductTokensForGeneration({ userId: u5.id, mode: 'fast', now: t0 + 38 * HOUR });
+    assert.equal(d5To0.remainingTokens, 0);
+    assert.equal(d5To0.freeTokenRefillAt, null);
+
+    const s5At0 = db.syncFreeTokenRefill(u5.id, t0 + 72 * HOUR);
+    assert.equal(s5At0.refilled, false);
+    assert.equal(s5At0.user?.tokens, 0);
+    assert.equal(s5At0.freeTokenRefillAt, null);
+
+    // -------------------------------------------------------------------------
+    // Scenario 7: Free user with active refill timer purchases subscription -> timer cleared immediately & permanently disabled
+    // -------------------------------------------------------------------------
+    const u7 = registerUser('07');
+    const d7 = db.deductTokensForGeneration({ userId: u7.id, mode: 'interactive', now: t0 }); // 7 left, timer active
+    assert.equal(d7.remainingTokens, 7);
+    assert.ok(d7.freeTokenRefillAt);
+
+    const order7 = db.createPaymentOrder({
+      userId: u7.id,
+      packageId: pkgStarter.id,
+      depositorName: u7.fullName,
+      cardLast4: '9876',
+      trackingCode: 'TRK-UPGRADE-007',
+      paymentDateTime: '1405/07/28 13:00',
+      receiptImageDataUrl: validReceipt,
+      paidAmountToman: pkgStarter.priceToman,
+    });
+    assert.equal(order7.success, true);
+    const approved7 = db.approveOrder(order7.order!.id, 'Admin');
+    assert.equal(approved7.success, true);
+    assert.equal(approved7.user?.hasPurchasedSubscription, true);
+    assert.equal(approved7.user?.freeTokenRefillAt, null);
+
+    // Even if user later drops to 2 tokens and 48h pass, NEVER refills
+    db.updateUserByAdmin(u7.id, { tokens: 3 }, 'Admin');
+    const d7Low = db.deductTokensForGeneration({ userId: u7.id, mode: 'fast', now: t0 + HOUR });
+    assert.equal(d7Low.remainingTokens, 2);
+    assert.equal(d7Low.freeTokenRefillAt, null);
+    assert.equal(d7Low.isFreeRefillEligible, false);
+
+    const s7After = db.syncFreeTokenRefill(u7.id, t0 + 48 * HOUR);
+    assert.equal(s7After.refilled, false);
+    assert.equal(s7After.user?.tokens, 2);
+    assert.equal(s7After.freeTokenRefillAt, null);
+
+    // -------------------------------------------------------------------------
+    // Bilingual countdown formatting verification
+    // -------------------------------------------------------------------------
+    const targetRefill = new Date(t0 + 18 * HOUR + 42 * MINUTE).toISOString();
+    const faFmt = formatFreeRefillCountdown(targetRefill, 'fa', t0);
+    const enFmt = formatFreeRefillCountdown(targetRefill, 'en', t0);
+    assert.ok(faFmt && faFmt.text.includes('شارژ مجدد تا ۱۰ توکن'));
+    assert.equal(enFmt?.text, 'Refills to 10 tokens in 18h 42m');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Zero-data-loss migration: preserves existing users, balances, and orders while inferring paid subscription status safely', async () => {
+  const fs = await import('fs');
+  const os = await import('os');
+  const path = await import('path');
+  const { PersistentDatabaseService } = await import(
+    '../services/DatabaseService.ts'
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'promptron-migration-test-'));
+  const dbPath = path.join(tmpDir, 'promptron-live-db.json');
+
+  try {
+    // Write a legacy v4 database file WITHOUT hasPurchasedSubscription or freeTokenRefillAt fields
+    const legacySnapshot = {
+      schemaVersion: 4,
+      db: {
+        users: [
+          {
+            id: 'usr-legacy-free',
+            role: 'customer',
+            fullName: 'Legacy Free User',
+            username: 'legacyfree',
+            email: 'legacyfree@example.com',
+            mobile: '09121112233',
+            password: 'secret',
+            tokens: 7,
+            activePackageTitleFa: 'هدیه عضویت رایگان (آزمایشی)',
+            activePackageTitleEn: 'Free Welcome Starter Trial',
+            remainingDays: 5,
+            totalValidityDays: 7,
+            status: 'active',
+            createdAt: '۱۴۰۵/۰۷/۰۱',
+          },
+          {
+            id: 'usr-legacy-paid',
+            role: 'customer',
+            fullName: 'Legacy Paid User',
+            username: 'legacypaid',
+            email: 'legacypaid@example.com',
+            mobile: '09124445566',
+            password: 'secret',
+            tokens: 4,
+            activePackageTitleFa: 'بسته حرفه‌ای پرامپت',
+            activePackageTitleEn: 'Pro Prompt Pack',
+            remainingDays: 20,
+            totalValidityDays: 30,
+            status: 'active',
+            createdAt: '۱۴۰۵/۰۷/۰۱',
+          },
+        ],
+        orders: [
+          {
+            id: 'ORD-LEGACY-99',
+            userId: 'usr-legacy-paid',
+            userFullName: 'Legacy Paid User',
+            userEmail: 'legacypaid@example.com',
+            userMobile: '09124445566',
+            packageId: 'pkg-pro',
+            packageTitleFa: 'بسته حرفه‌ای پرامپت',
+            packageTitleEn: 'Pro Prompt Pack',
+            tokens: 150,
+            durationDays: 30,
+            amountToman: 590000,
+            depositorName: 'Legacy Paid User',
+            cardLast4: '1111',
+            trackingCode: 'LEG-99',
+            paymentDateTime: '1405/07/01 10:00',
+            receiptImageDataUrl: '',
+            status: 'approved',
+            createdAt: '۱۴۰۵/۰۷/۰۱',
+          },
+        ],
+        tickets: [],
+        notifications: [],
+        promptsByUser: {},
+        threadsByUser: {},
+        articles: [],
+        auditLogs: [],
+      },
+      guestQuotas: {},
+      totalPromptsGenerated: 12,
+      totalTokensConsumed: 35,
+      appliedMigrations: ['001_init_core_tables_if_not_exists'],
+      updatedAt: '2026-09-01T00:00:00.000Z',
+    };
+
+    fs.writeFileSync(dbPath, JSON.stringify(legacySnapshot, null, 2), 'utf-8');
+
+    const migratedDb = new PersistentDatabaseService({
+      persistToDisk: true,
+      dataDir: tmpDir,
+    });
+
+    const state = migratedDb.getState();
+    assert.equal(state.users.length, 2);
+    assert.equal(state.orders.length, 1);
+
+    const legacyFree = state.users.find((u) => u.id === 'usr-legacy-free')!;
+    const legacyPaid = state.users.find((u) => u.id === 'usr-legacy-paid')!;
+
+    // Exact balances untouched!
+    assert.equal(legacyFree.tokens, 7);
+    assert.equal(legacyFree.hasPurchasedSubscription, false);
+
+    assert.equal(legacyPaid.tokens, 4);
+    assert.equal(legacyPaid.hasPurchasedSubscription, true);
+    assert.equal(legacyPaid.freeTokenRefillAt, null);
+
+    // Paid legacy user does NOT auto-refill even after 48h
+    const paidSync = migratedDb.syncFreeTokenRefill(
+      legacyPaid.id,
+      Date.now() + 48 * 60 * 60 * 1000
+    );
+    assert.equal(paidSync.refilled, false);
+    assert.equal(paidSync.user?.tokens, 4);
+    assert.equal(paidSync.isFreeRefillEligible, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

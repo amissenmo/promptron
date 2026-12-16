@@ -28,6 +28,142 @@ export interface SaasUser {
   status: 'active' | 'banned';
   createdAt: string;
   lastLoginAt?: string;
+  /** True once user has purchased/activated any paid subscription or token package; permanently disables free-tier 24h refill. */
+  hasPurchasedSubscription?: boolean;
+  /** Nullable ISO timestamp when an eligible free-tier user (< 10 tokens) will auto-refill back to 10 tokens. */
+  freeTokenRefillAt?: string | null;
+}
+
+export const FREE_TIER_TOKEN_CAP = 10;
+export const FREE_TIER_REFILL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Determines whether a user's active package title represents a paid/upgraded plan
+ * rather than the default free starter trial.
+ */
+export function isPaidPackageTitle(
+  titleFa?: string | null,
+  titleEn?: string | null
+): boolean {
+  const combined = `${titleFa || ''} ${titleEn || ''}`.trim().toLowerCase();
+  if (!combined) return false;
+  if (
+    combined.includes('رایگان') ||
+    combined.includes('آزمایشی') ||
+    combined.includes('free') ||
+    combined.includes('trial') ||
+    combined.includes('starter')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Pure check for whether a user qualifies for the free-tier 24h top-up to 10 tokens.
+ * Admins, users with hasPurchasedSubscription=true, users with approved orders,
+ * or users on a paid package title are NEVER eligible.
+ */
+export function isFreeRefillEligibleUser(
+  user:
+    | Pick<
+        SaasUser,
+        | 'id'
+        | 'email'
+        | 'role'
+        | 'hasPurchasedSubscription'
+        | 'activePackageTitleFa'
+        | 'activePackageTitleEn'
+      >
+    | null
+    | undefined,
+  approvedOrders?: ReadonlyArray<Pick<PaymentOrder, 'userId' | 'userEmail' | 'status'>>
+): boolean {
+  if (!user) return false;
+  if (user.role === 'admin' || user.id === 'admin-master') return false;
+  if (user.hasPurchasedSubscription === true) return false;
+  if (isPaidPackageTitle(user.activePackageTitleFa, user.activePackageTitleEn)) {
+    return false;
+  }
+  if (Array.isArray(approvedOrders) && approvedOrders.length > 0) {
+    const normalizedEmail = (user.email || '').trim().toLowerCase();
+    const hasApproved = approvedOrders.some(
+      (o) =>
+        o.status === 'approved' &&
+        (o.userId === user.id ||
+          (Boolean(normalizedEmail) &&
+            (o.userEmail || '').trim().toLowerCase() === normalizedEmail))
+    );
+    if (hasApproved) return false;
+  }
+  return true;
+}
+
+/**
+ * Formats a concise bilingual countdown for the free-tier 24h refill timer.
+ */
+export function formatFreeRefillCountdown(
+  freeTokenRefillAt: string | null | undefined,
+  uiLang: 'fa' | 'en',
+  nowMs: number = Date.now()
+): {
+  remainingMs: number;
+  hours: number;
+  minutes: number;
+  text: string;
+} | null {
+  if (!freeTokenRefillAt) return null;
+  const targetMs = Date.parse(freeTokenRefillAt);
+  if (!Number.isFinite(targetMs)) return null;
+
+  const remainingMs = Math.max(0, targetMs - nowMs);
+  if (remainingMs <= 0) {
+    return {
+      remainingMs: 0,
+      hours: 0,
+      minutes: 0,
+      text:
+        uiLang === 'fa'
+          ? 'در حال شارژ مجدد تا ۱۰ توکن...'
+          : 'Refilling to 10 tokens...',
+    };
+  }
+
+  const totalMinutes = Math.max(1, Math.ceil(remainingMs / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+
+  if (uiLang === 'fa') {
+    const hFa = hours.toLocaleString('fa-IR');
+    const mFa = minutes.toLocaleString('fa-IR');
+    const text =
+      hours > 0 && minutes > 0
+        ? `شارژ مجدد تا ۱۰ توکن تا ${hFa} ساعت و ${mFa} دقیقه دیگر`
+        : hours > 0
+        ? `شارژ مجدد تا ۱۰ توکن تا ${hFa} ساعت دیگر`
+        : `شارژ مجدد تا ۱۰ توکن تا ${mFa} دقیقه دیگر`;
+    return { remainingMs, hours, minutes, text };
+  }
+
+  const text =
+    hours > 0 && minutes > 0
+      ? `Refills to 10 tokens in ${hours}h ${minutes}m`
+      : hours > 0
+      ? `Refills to 10 tokens in ${hours}h`
+      : `Refills to 10 tokens in ${minutes}m`;
+  return { remainingMs, hours, minutes, text };
+}
+
+export interface TokenLedgerEntry {
+  id: string;
+  userId: string;
+  type: 'free_refill' | 'usage' | 'purchase' | 'admin_adjustment';
+  titleFa: string;
+  titleEn: string;
+  delta: number;
+  balanceAfter: number;
+  createdAt: string;
+  createdAtIso: string;
 }
 
 export interface PackagePlan {
@@ -210,6 +346,7 @@ export interface SaasDatabaseState {
   notifications: AdminNotificationItem[];
   promptsByUser: Record<string, GeneratedPromptItem[]>;
   threadsByUser?: Record<string, PromptProjectThreadRecord[]>;
+  tokenLedgerByUser?: Record<string, TokenLedgerEntry[]>;
   articles: BlogArticle[];
   auditLogs?: AdminAuditLogEntry[];
 }
@@ -892,6 +1029,8 @@ export function registerCustomerAccount(
     totalValidityDays: 7,
     status: 'active',
     createdAt: nowStr,
+    hasPurchasedSubscription: false,
+    freeTokenRefillAt: null,
   };
 
   const newNotif: AdminNotificationItem = {
@@ -1053,6 +1192,8 @@ export function provisionOrFetchGoogleUser(
     status: 'active',
     createdAt: nowStr,
     lastLoginAt: nowIso,
+    hasPurchasedSubscription: false,
+    freeTokenRefillAt: null,
   };
 
   const newNotif: AdminNotificationItem = {
@@ -1325,6 +1466,8 @@ export function approveOrderByAdmin(
         targetOrder.packageTitleEn ||
         matchedPkg?.titleEn ||
         u.activePackageTitleEn,
+      hasPurchasedSubscription: true,
+      freeTokenRefillAt: null,
     };
     return creditedUserAfter;
   });
@@ -1369,10 +1512,32 @@ export function approveOrderByAdmin(
     },
   };
 
+  const prevLedgerMap = db.tokenLedgerByUser || {};
+  const nextLedgerMap = creditedUserAfter
+    ? {
+        ...prevLedgerMap,
+        [creditedUserAfter.id]: [
+          {
+            id: `ldg-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
+            userId: creditedUserAfter.id,
+            type: 'purchase' as const,
+            titleFa: `شارژ بسته ${targetOrder.packageTitleFa || matchedPkg?.titleFa || 'اشتراک'} (فیش #${targetOrder.id})`,
+            titleEn: `Package top-up: ${targetOrder.packageTitleEn || matchedPkg?.titleEn || 'Subscription'} (Order #${targetOrder.id})`,
+            delta: tokensToCredit,
+            balanceAfter: creditedUserAfter.tokens,
+            createdAt: nowStr,
+            createdAtIso: nowIso,
+          },
+          ...(prevLedgerMap[creditedUserAfter.id] || []),
+        ].slice(0, 100),
+      }
+    : prevLedgerMap;
+
   return {
     ...db,
     orders: updatedOrders,
     users: updatedUsers,
+    tokenLedgerByUser: nextLedgerMap,
     notifications: [approvalNotif, ...updatedNotifications],
     auditLogs: [auditEntry, ...(db.auditLogs || [])].slice(0, 500),
   };

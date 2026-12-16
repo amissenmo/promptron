@@ -23,6 +23,7 @@ import {
 } from '../utils/saasStore';
 import { JalaliDateTimePicker } from './JalaliDateTimePicker';
 import { getCurrentDateTimeSnapshot } from '../utils/reportExporter';
+import { FreeTokenRefillCountdown } from './FreeTokenRefillCountdown';
 
 export interface WalletHistoryItem {
   id: string;
@@ -39,6 +40,8 @@ interface PricingWalletViewProps {
   packages: PackagePlan[];
   settings: PlatformSettings;
   user: SaasUser | null;
+  isFreeRefillEligible?: boolean;
+  onFreeRefillDue?: () => void;
   userOrders: PaymentOrder[];
   history: WalletHistoryItem[];
   onRequireLogin: () => void;
@@ -68,6 +71,8 @@ export const PricingWalletView: React.FC<PricingWalletViewProps> = ({
   packages,
   settings,
   user,
+  isFreeRefillEligible = false,
+  onFreeRefillDue,
   userOrders,
   history,
   onRequireLogin,
@@ -247,6 +252,16 @@ export const PricingWalletView: React.FC<PricingWalletViewProps> = ({
                 </span>
               </span>
             </div>
+            {user && (
+              <FreeTokenRefillCountdown
+                freeTokenRefillAt={user.freeTokenRefillAt}
+                isEligible={isFreeRefillEligible}
+                tokenBalance={tokenBalance}
+                uiLang={uiLang}
+                onRefillDue={onFreeRefillDue}
+                variant="compact"
+              />
+            )}
           </div>
         </div>
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Sparkles,
   Code2,
@@ -59,6 +59,7 @@ import {
   deleteBlogArticleByAdmin,
   addBlogComment,
   validateStrictAccountUniqueness,
+  isFreeRefillEligibleUser,
 } from './utils/saasStore';
 import {
   CATEGORIES,
@@ -531,10 +532,43 @@ export default function App() {
     };
   }, []);
 
+  const refreshUserSessionBalance = useCallback(async () => {
+    try {
+      const storedBearer = (() => {
+        try {
+          return window.localStorage.getItem(SESSION_TOKEN_STORAGE_KEY) || '';
+        } catch {
+          return '';
+        }
+      })();
+      const headers: Record<string, string> = {};
+      if (storedBearer) {
+        headers.Authorization = `Bearer ${storedBearer}`;
+      }
+      const res = await fetch('/api/auth/session', {
+        method: 'GET',
+        headers,
+        credentials: 'include',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.authenticated && data?.state) {
+        updateDb(data.state);
+      }
+    } catch {
+      // ignore transient network errors during background refill refresh
+    }
+  }, [updateDb]);
+
   const activeTokenBalance = currentUser ? currentUser.tokens : guestTokens;
   const activeRemainingDays = currentUser
     ? currentUser.remainingDays
     : guestRemainingDays;
+  const isCurrentUserFreeRefillEligible = Boolean(
+    currentUser &&
+      !isAdminLoggedIn &&
+      isFreeRefillEligibleUser(currentUser, db.orders)
+  );
 
   // Multi-View SPA Navigation State synced with URL Pathname
   const [activeView, setActiveView] = useState<ActiveViewId>(() =>
@@ -738,6 +772,24 @@ export default function App() {
       balanceAfter: 10,
     },
   ]);
+
+  const mergedWalletHistory = useMemo<WalletHistoryItem[]>(() => {
+    if (!currentUser) return walletHistory;
+    const serverLedger = db.tokenLedgerByUser?.[currentUser.id] || [];
+    if (serverLedger.length === 0) return walletHistory;
+    const mappedServer: WalletHistoryItem[] = serverLedger.map((entry) => ({
+      id: entry.id,
+      titleFa: entry.titleFa,
+      titleEn: entry.titleEn,
+      delta: entry.delta,
+      balanceAfter: entry.balanceAfter,
+    }));
+    const seen = new Set(mappedServer.map((item) => item.id));
+    return [
+      ...mappedServer,
+      ...walletHistory.filter((item) => !seen.has(item.id)),
+    ].slice(0, 40);
+  }, [currentUser, db.tokenLedgerByUser, walletHistory]);
 
   // Auth Modal State
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -1228,8 +1280,26 @@ export default function App() {
 
       if (streamRes.status === 402) {
         const errData = await streamRes.json().catch(() => ({}));
-        if (typeof errData.remainingTokens === 'number' && !currentUser) {
-          setGuestTokens(errData.remainingTokens);
+        if (typeof errData.remainingTokens === 'number') {
+          if (!currentUser) {
+            setGuestTokens(errData.remainingTokens);
+          } else if (!isAdminLoggedIn) {
+            setDb((prevDb) => ({
+              ...prevDb,
+              users: prevDb.users.map((u) =>
+                u.id === currentUser.id
+                  ? {
+                      ...u,
+                      tokens: errData.remainingTokens,
+                      freeTokenRefillAt:
+                        errData.freeTokenRefillAt !== undefined
+                          ? errData.freeTokenRefillAt
+                          : u.freeTokenRefillAt,
+                    }
+                  : u
+              ),
+            }));
+          }
         }
         if (!currentUser || errData.code === 'GUEST_TOKENS_EXHAUSTED') {
           setErrorBanner(
@@ -1294,7 +1364,14 @@ export default function App() {
                       ...prevDb,
                       users: prevDb.users.map((u) =>
                         u.id === currentUser.id
-                          ? { ...u, tokens: payload.newBalance }
+                          ? {
+                              ...u,
+                              tokens: payload.newBalance,
+                              freeTokenRefillAt:
+                                payload.freeTokenRefillAt !== undefined
+                                  ? payload.freeTokenRefillAt
+                                  : u.freeTokenRefillAt,
+                            }
                           : u
                       ),
                     }));
@@ -1736,6 +1813,8 @@ export default function App() {
         remainingDays={activeRemainingDays}
         apiConnected={apiConnected}
         user={currentUser}
+        isFreeRefillEligible={isCurrentUserFreeRefillEligible}
+        onFreeRefillDue={refreshUserSessionBalance}
         pendingOrdersCount={pendingOrdersCount}
         openTicketsCount={openTicketsCount}
         notifications={db.notifications}
@@ -2771,12 +2850,14 @@ export default function App() {
             packages={db.packages}
             settings={db.settings}
             user={currentUser}
+            isFreeRefillEligible={isCurrentUserFreeRefillEligible}
+            onFreeRefillDue={refreshUserSessionBalance}
             userOrders={
               currentUser
                 ? db.orders.filter((o) => o.userId === currentUser.id)
                 : []
             }
-            history={walletHistory}
+            history={mergedWalletHistory}
             onRequireLogin={() => setAuthModalOpen(true)}
             onSubmitReceiptOrder={async (params) => {
               if (!currentUser) {
@@ -2846,6 +2927,8 @@ export default function App() {
           <UserDashboardView
             uiLang={uiLang}
             user={currentUser}
+            isFreeRefillEligible={isCurrentUserFreeRefillEligible}
+            onFreeRefillDue={refreshUserSessionBalance}
             initialSubTab={dashboardSubTab}
             prompts={activeUserPrompts}
             orders={
